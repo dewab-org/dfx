@@ -1,36 +1,32 @@
 // Command dfx reports filesystem usage across macOS and Linux.
 //
-// dfx is designed to be aliased to df in interactive shells, which constrains
-// the flag surface: -h MUST mean human-readable (as in df), never help. Help is
-// --help only. See DESIGN.md.
+// dfx exists because duf and dysk both get macOS wrong. duf's mount-point
+// filters are broken, so it lists every APFS system volume; and both report
+// statfs' container-wide usage for each volume in an APFS container, which
+// makes their Used and Use% columns wrong on every volume of a Mac boot disk.
+// See DESIGN.md.
 package main
 
 import (
-	"flag"
+	"errors"
 	"fmt"
 	"os"
+
+	"github.com/dewab-org/dfx/internal/cli"
 )
 
 // version is overridden at build time via -ldflags.
 var version = "0.0.0-dev"
 
 func main() {
-	fs := flag.NewFlagSet("dfx", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-
-	// df-compatible: -h is human-readable sizes, matching df(1).
-	human := fs.Bool("h", false, "human-readable sizes (df-compatible); help is --help")
-	showVersion := fs.Bool("version", false, "print version and exit")
-
-	if err := fs.Parse(os.Args[1:]); err != nil {
-		os.Exit(2)
+	cmd := cli.NewRootCommand(version, os.Stdout, os.Stderr)
+	if err := cmd.Execute(); err != nil {
+		// A broken pipe is what happens when output is piped into head; it is
+		// not an error worth reporting.
+		if errors.Is(err, os.ErrClosed) {
+			return
+		}
+		fmt.Fprintf(os.Stderr, "dfx: %v\n", err)
+		os.Exit(1)
 	}
-	if *showVersion {
-		fmt.Printf("dfx %s\n", version)
-		return
-	}
-
-	_ = *human
-	fmt.Fprintln(os.Stderr, "dfx: not implemented yet - see DESIGN.md")
-	os.Exit(1)
 }

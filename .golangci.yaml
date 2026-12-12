@@ -29,6 +29,14 @@ linters:
       - path: _test\.go
         linters: [errcheck, gosec, unparam]
 
+      # getattrlist(2) has no wrapper in golang.org/x/sys/unix, so the call is
+      # hand-rolled with unsafe.Pointer. There is no cgo-free alternative, and
+      # the pointers are all to locals that outlive the call. G103 flags every
+      # unsafe.Pointer on sight, so it is excluded for this one file rather
+      # than disabled globally.
+      - path: internal/mountinfo/attrlist_darwin\.go
+        linters: [gosec]
+
 formatters:
   enable:
     - gofmt
