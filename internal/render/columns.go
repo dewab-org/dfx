@@ -30,14 +30,27 @@ const (
 	ColFlags    Column = "flags"
 )
 
-// DefaultColumns is the layout for ordinary output: what is mounted, what kind
-// of filesystem it is, how big, how full, and where.
+// DefaultColumns is the set for ordinary output: where it is mounted, how big,
+// how full, and how much is left.
+//
+// The mount point comes first because it is what identifies a filesystem to
+// the person reading. The device node does not: on macOS /dev/disk3s1s1 says
+// nothing a human wanted to know, and for a collapsed APFS container there is
+// no single device node to name anyway. --columns +source brings it back.
+//
+// The filesystem type is likewise not here. It matters when it matters --
+// telling an smbfs mount from a local one -- and not otherwise, so it is one
+// of the first things to drop from a default that has to fit a terminal.
+// --columns +type brings it back.
+//
+// The bar precedes the percentage so the two read as one statement of how full
+// the filesystem is, which is also why the airy layout labels the pair once.
 //
 // Inode columns are omitted because APFS and network filesystems mostly report
 // nonsense for them and they push the useful columns off narrow terminals; -i
 // adds them back.
 var DefaultColumns = []Column{
-	ColSource, ColType, ColSize, ColUsed, ColAvail, ColCapacity, ColBar, ColMount,
+	ColMount, ColSize, ColUsed, ColAvail, ColBar, ColCapacity,
 }
 
 // InodeColumns are appended by -i.

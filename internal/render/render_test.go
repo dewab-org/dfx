@@ -55,8 +55,15 @@ func TestPlainAlignsColumns(t *testing.T) {
 			t.Errorf("plain output contains ANSI escapes: %q", l)
 		}
 	}
-	if !strings.Contains(lines[0], "Filesystem") || !strings.Contains(lines[0], "Mounted on") {
+	// --plain is the airy layout with colour off, so its labels are the
+	// uppercase ones. The mount point leads the default set.
+	if !strings.Contains(lines[0], "MOUNTED ON") || !strings.Contains(lines[0], "SIZE") {
 		t.Errorf("header missing columns: %q", lines[0])
+	}
+	for _, l := range lines {
+		if strings.HasSuffix(l, " ") {
+			t.Errorf("frameless output left trailing whitespace: %q", l)
+		}
 	}
 	// A mount point containing a space must survive intact.
 	if !strings.Contains(buf.String(), "/Volumes/Time Machine") {

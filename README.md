@@ -42,14 +42,19 @@ On macOS, by default, dfx lists real filesystems and reports an APFS container
 as a single row carrying the container's real usage:
 
 ```text
-Filesystem                          Type    Size   Used  Avail  Capacity              Mounted on
-/dev/disk3                          apfs   460Gi  427Gi   33Gi       93%  █████████▎  /
-//user@nas.example.org/sunna        smbfs   11Ti  790Gi  9.8Ti        7%  ▊░░░░░░░░░  /Users/me/.mnt/backups
-/dev/disk7                          apfs   1.8Ti  1.4Ti  464Gi       75%  ███████▌░░  /Volumes/2tb_T5
-/dev/disk8s2                        hfs    3.6Ti  2.8Ti  817Gi       78%  ███████▊░░  /Volumes/4tb_blue
-/dev/disk10                         apfs   3.6Ti  3.5Ti  115Gi       97%  █████████▋  /Volumes/Time Machine
-//user@nas.example.org/cdimages     smbfs   10Ti  534Gi  9.8Ti        5%  ▌░░░░░░░░░  /Volumes/cdimages
+MOUNTED ON               SIZE   USED  AVAIL  CAPACITY
+/                       460Gi  427Gi   33Gi  █████████▒  93%
+/Users/me/.mnt/backups   11Ti  790Gi  9.8Ti  █▒▒▒▒▒▒▒▒▒   7%
+/Volumes/2tb_T5         1.8Ti  1.4Ti  464Gi  ███████▒▒▒  75%
+/Volumes/4tb_blue       3.6Ti  2.8Ti  817Gi  ████████▒▒  78%
+/Volumes/Time Machine   3.6Ti  3.5Ti  115Gi  ██████████  97%
+/Volumes/cdimages        10Ti  534Gi  9.8Ti  █▒▒▒▒▒▒▒▒▒   5%
 ```
+
+The device node and filesystem type are not in the default set: `/dev/disk3s1s1`
+tells a human nothing, and a collapsed APFS container has no single device node
+to name. `dfx -o +source,+type` brings both back, and `dfx --layout box` draws
+the full framed table.
 
 That is six rows from seventeen mounts, with no mount-point patterns
 configured. In a terminal the capacity figure and the graph are coloured by
@@ -77,7 +82,8 @@ dfx --no-collapse        # per-volume figures, noise still hidden
 dfx --only-snapshots     # just APFS/ZFS snapshots
 dfx -T noapfs            # exclude a filesystem type
 dfx -i                   # add inode columns
-dfx --plain              # no frame, for pipes and scripts
+dfx --layout box         # the framed table
+dfx --plain              # no frame and no colour, for pipes and scripts
 dfx --no-bar             # hide the usage graph
 dfx --bar-style braille  # seven styles; see "Usage graph" below
 dfx --theme catppuccin-mocha

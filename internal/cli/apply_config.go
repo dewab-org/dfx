@@ -52,6 +52,9 @@ func applyConfig(f *flags, fs *pflag.FlagSet, cfg config.Config) {
 	if d.AmbiguousWidth != nil && !set("ambiguous-width") {
 		f.ambiguousWidth = *d.AmbiguousWidth
 	}
+	if d.Layout != nil && !set("layout") {
+		f.layout = *d.Layout
+	}
 	if d.BoxStyle != nil && !set("box-style") {
 		f.boxStyle = *d.BoxStyle
 	}

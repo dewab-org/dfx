@@ -734,6 +734,73 @@ reason. A count must still come out whole — `1.5M` is 1500000 and fine, a bare
 `1.5` is not a number of inodes at all, and truncating it to 1 would accept
 nonsense silently.
 
+## Output layouts
+
+`--layout airy|box` selects the shape of human-readable output. `-P` and
+`--json` are deliberately outside it: their shape is a contract with whatever
+parses them, so no layout may touch it, and there is a test asserting a layout
+cannot reach them.
+
+The default is `airy`: no frame, dim uppercase labels, two-space gutters. The
+frame was the default until v0.4. Two reasons it is not any more.
+
+It costs width. The frame adds four columns of its own plus two per column
+boundary, and on the 78-column terminal this was designed against that is the
+difference between fitting and wrapping. A wrapped table is not a slightly
+worse table; the alignment that the whole display-width exercise existed to
+guarantee is gone, because the rows no longer start where the columns are.
+
+It also draws the eye to the furniture. The figures are what someone ran `dfx`
+to see, and in a framed table they compete with the rules for attention.
+Removing the frame leaves them as the only loud thing on the line.
+
+`box` remains, unchanged, for anyone who wants it, and `--box-style` still
+chooses its glyphs. `--plain` is now the airy layout with colour forced off
+rather than a third renderer: "no frame, no colour" was already what airy
+produced with colour unset, and two code paths emitting almost the same bytes
+is how they drift apart.
+
+### Colour may reinforce a distinction, never carry it
+
+This came out of mocking up layouts. One candidate drew the filled and unfilled
+halves of the usage bar with the same glyph and distinguished them by colour
+alone. It looked good, and it was broken: piped through anything that strips
+colour, every bar rendered identically, so a filesystem at 5% and one at 97%
+became indistinguishable. The bug was invisible in the mockup because the
+mockup was coloured.
+
+So: every distinction dfx draws must survive colour being stripped. The bar
+uses different glyphs for filled and empty. The capacity thresholds colour the
+figure, but the figure is already there to read. `NO_COLOR`, `--color never`,
+a pipe, and a terminal with a broken palette all have to produce output that
+still says the same thing.
+
+The practical test is `dfx | cat`. If two rows that mean different things look
+the same, the design is wrong, not the terminal.
+
+### Why the default column set changed with it
+
+Airy only reads as intended with fewer columns, so the default set lost the
+device node and the filesystem type, and gained the mount point in first
+position.
+
+The device node is the weaker of the two. `/dev/disk3s1s1` tells a human
+nothing they came to find out, and for a collapsed APFS container there is no
+single device node to name, so the column is either noise or a half-truth.
+The mount point identifies a filesystem to a person; it leads.
+
+The filesystem type matters when it matters -- telling an `smbfs` mount from a
+local one -- and not otherwise, which makes it a reasonable thing to drop from
+a set that has to fit a terminal. Both are one modifier away with
+`-o +source,+type`, and there is a test asserting they still are, so dropping
+them from the default did not remove them.
+
+The usage graph now precedes the percentage so the two read as one statement,
+which is also why airy labels the pair once, as `CAPACITY` over the bar. That
+label only applies when the two are genuinely adjacent in that order; reorder
+them with `--columns` and each gets its own name back, because a combined
+label over the wrong column is worse than a plain one.
+
 ## Column selection
 
 `--columns` takes three forms:

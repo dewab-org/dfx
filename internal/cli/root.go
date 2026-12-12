@@ -62,6 +62,7 @@ type flags struct {
 
 	ambiguousWidth string
 	boxStyle       string
+	layout         string
 
 	noConfig bool
 
@@ -148,6 +149,8 @@ rules would hide.`),
 	fs.BoolVar(&f.noBar, "no-bar", false, "hide the usage graph")
 	fs.StringVar(&f.barStyle, "bar-style", string(render.DefaultBarStyle), "usage graph style ("+render.KnownBarStyles()+")")
 	fs.IntVar(&f.barWidth, "bar-width", render.DefaultBarWidth, "usage graph width in characters")
+	fs.StringVar(&f.layout, "layout", "",
+		"output layout ("+render.KnownLayouts()+")")
 	fs.StringVar(&f.boxStyle, "box-style", "",
 		"table frame: unicode or ascii (default unicode, or ascii when ambiguous width is wide)")
 	fs.StringVar(&f.ambiguousWidth, "ambiguous-width", "auto",
@@ -267,6 +270,10 @@ func output(f *flags, mounts []mountinfo.Mount, stdout io.Writer) error {
 		return fmt.Errorf("--ambiguous-width: %w", err)
 	}
 
+	lay, err := render.ParseLayout(f.layout)
+	if err != nil {
+		return err
+	}
 	box, err := render.ParseBoxStyle(f.boxStyle)
 	if err != nil {
 		return fmt.Errorf("--box-style: %w", err)
@@ -288,6 +295,7 @@ func output(f *flags, mounts []mountinfo.Mount, stdout io.Writer) error {
 
 		AmbiguousWidth: ambiguous,
 		BoxStyle:       box,
+		Layout:         lay,
 	}
 
 	switch {
@@ -296,8 +304,8 @@ func output(f *flags, mounts []mountinfo.Mount, stdout io.Writer) error {
 	case f.posix:
 		return render.POSIX(stdout, mounts, ropts)
 	case f.plain:
-		// --plain is the only thing that drops the frame. The frame and the
-		// color are separate concerns, and this used to route on useColor,
+		// --plain forces the frameless layout with color off. The frame and
+		// the color are separate concerns, and this used to route on useColor,
 		// which conflated them two ways: `--color never` silently dropped the
 		// box as well, making --box-style unreachable for anyone who wanted an
 		// uncolored frame, and `--color always | cat` lost its color because a
@@ -305,11 +313,11 @@ func output(f *flags, mounts []mountinfo.Mount, stdout io.Writer) error {
 		//
 		// Terminal detection now governs color alone, so the shape of the
 		// output never depends on invisible context. A pipe therefore keeps
-		// the box; -P, --json and --plain are the ways to ask for something a
-		// program can read, and they are all explicit.
+		// whatever layout was asked for; -P, --json and --plain are the ways
+		// to ask for something a program can read, and all three are explicit.
 		return render.Plain(stdout, mounts, ropts)
 	default:
-		return render.Table(stdout, mounts, ropts)
+		return render.Render(stdout, mounts, ropts)
 	}
 }
 

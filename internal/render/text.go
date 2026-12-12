@@ -37,6 +37,11 @@ type Options struct {
 	// BoxStyle selects the table frame. Empty derives it from the resolved
 	// ambiguous-width policy; see boxStyle.
 	BoxStyle BoxStyle
+
+	// Layout selects the shape of human-readable output. Empty means the
+	// default; it is only consulted by Render, since POSIX and JSON have a
+	// fixed shape.
+	Layout Layout
 }
 
 // BoxStyle names a table frame glyph set.
@@ -131,35 +136,26 @@ func (o Options) barWidth() int {
 	return o.BarWidth
 }
 
-// Table writes a boxed, optionally coloured table. This is the default
-// human-facing output.
-func Table(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
+// grid renders the header row and every data row, padded to a common width
+// and coloured, leaving only the separators for a layout to supply. Table and
+// Airy differ in nothing else, so they share this rather than each keeping a
+// copy of the bar-cell and padding rules.
+func grid(mounts []mountinfo.Mount, opts Options) (hdr []string, body [][]string, widths []int) {
 	m := opts.measurer()
-	bx := opts.boxStyle()
+	l := opts.layout()
 	rows := buildRows(mounts, opts)
-	widths := columnWidths(opts.Columns, rows, opts.Formatter, false, m)
+	widths = columnWidths(opts.Columns, rows, opts.Formatter, false, m, l)
 
-	// Top rule.
-	if err := rule(w, widths, bx.h, bx.tl, bx.tm, bx.tr); err != nil {
-		return err
-	}
-
-	// Header.
-	cells := make([]string, len(opts.Columns))
+	hdr = make([]string, len(opts.Columns))
 	for i, c := range opts.Columns {
-		cells[i] = pad(Header(c, opts.Formatter, false), widths[i], RightAligned(c), m)
+		text := pad(headerText(opts.Columns, i, Header(c, opts.Formatter, false), l), widths[i], RightAligned(c), m)
 		if opts.Color {
-			cells[i] = opts.Theme.Header(cells[i])
+			text = opts.Theme.Header(text)
 		}
-	}
-	if _, err := fmt.Fprintf(w, "%s %s %s\n", bx.v, strings.Join(cells, " "+bx.v+" "), bx.v); err != nil {
-		return err
+		hdr[i] = text
 	}
 
-	if err := rule(w, widths, bx.h, bx.ml, bx.mm, bx.mr); err != nil {
-		return err
-	}
-
+	body = make([][]string, 0, len(rows))
 	for _, r := range rows {
 		cells := make([]string, len(opts.Columns))
 		for i, c := range opts.Columns {
@@ -169,7 +165,7 @@ func Table(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
 				//
 				// It is padded like every other cell: an ambiguous-glyph
 				// bar changes display width with its fill, so without this
-				// the box goes ragged. Padding is measured on the bare
+				// the row goes ragged. Padding is measured on the bare
 				// glyphs, not the string with its escapes.
 				frac, known := r.mount.Capacity(), r.mount.Used+r.mount.Free > 0
 				style, width := opts.barStyle(), opts.barWidth()
@@ -186,38 +182,76 @@ func Table(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
 			}
 			cells[i] = text
 		}
+		body = append(body, cells)
+	}
+	return hdr, body, widths
+}
+
+// Table writes a boxed, optionally coloured table, reached with --layout box.
+func Table(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
+	bx := opts.boxStyle()
+	hdr, body, widths := grid(mounts, opts)
+
+	if err := rule(w, widths, bx.h, bx.tl, bx.tm, bx.tr); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "%s %s %s\n", bx.v, strings.Join(hdr, " "+bx.v+" "), bx.v); err != nil {
+		return err
+	}
+	if err := rule(w, widths, bx.h, bx.ml, bx.mm, bx.mr); err != nil {
+		return err
+	}
+	for _, cells := range body {
 		if _, err := fmt.Fprintf(w, "%s %s %s\n", bx.v, strings.Join(cells, " "+bx.v+" "), bx.v); err != nil {
 			return err
 		}
 	}
-
 	return rule(w, widths, bx.h, bx.bl, bx.bm, bx.br)
 }
 
-// Plain writes space-separated columns with no colour and no box drawing, for
-// a terminal that cannot handle them or a human piping to less.
-func Plain(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
-	m := opts.measurer()
-	rows := buildRows(mounts, opts)
-	widths := columnWidths(opts.Columns, rows, opts.Formatter, false, m)
+// Airy writes the same grid with no frame: two-space gutters and whatever the
+// theme does to the header, which for a frameless layout is dim uppercase.
+//
+// This is the default. The frame costs four columns of width and draws the eye
+// to the furniture; without it the figures are the only loud thing on the line.
+//
+// Trailing whitespace is trimmed from every line. A frame gives a row a
+// visible right edge that justifies padding the last cell; with no frame the
+// padding is invisible, and leaving it behind only breaks diffs and makes the
+// output annoying to select with a mouse.
+func Airy(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
+	hdr, body, _ := grid(mounts, opts)
 
-	cells := make([]string, len(opts.Columns))
-	for i, c := range opts.Columns {
-		cells[i] = pad(Header(c, opts.Formatter, false), widths[i], RightAligned(c), m)
-	}
-	if _, err := fmt.Fprintln(w, strings.TrimRight(strings.Join(cells, "  "), " ")); err != nil {
+	if _, err := fmt.Fprintln(w, trimRightSpace(strings.Join(hdr, "  "))); err != nil {
 		return err
 	}
-
-	for _, r := range rows {
-		for i, c := range opts.Columns {
-			cells[i] = pad(r.cells[i], widths[i], RightAligned(c), m)
-		}
-		if _, err := fmt.Fprintln(w, strings.TrimRight(strings.Join(cells, "  "), " ")); err != nil {
+	for _, cells := range body {
+		if _, err := fmt.Fprintln(w, trimRightSpace(strings.Join(cells, "  "))); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Plain writes the airy layout with colour off, which is what --plain means:
+// no frame and no escapes, for a terminal that cannot handle them or a human
+// piping to a pager.
+//
+// It is the same renderer rather than a third one, because "no frame, no
+// colour" was already airy's output with Color unset, and two code paths
+// producing almost the same bytes is how they drift apart.
+func Plain(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
+	opts.Color = false
+	opts.Layout = LayoutAiry
+	return Airy(w, mounts, opts)
+}
+
+// trimRightSpace removes trailing spaces without touching anything else. It
+// cannot use strings.TrimRight on " " alone where colour is in play, since a
+// coloured cell ends in an escape sequence rather than a space; that is fine,
+// because then there is nothing to trim.
+func trimRightSpace(s string) string {
+	return strings.TrimRight(s, " ")
 }
 
 // POSIX writes df's -P format: a fixed column set, 512-byte blocks unless
@@ -230,7 +264,7 @@ func POSIX(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
 	cols := POSIXColumns
 	m := opts.measurer()
 	rows := buildRowsWith(mounts, cols, opts)
-	widths := columnWidths(cols, rows, opts.Formatter, true, m)
+	widths := columnWidths(cols, rows, opts.Formatter, true, m, LayoutBox)
 
 	cells := make([]string, len(cols))
 	for i, c := range cols {
@@ -352,8 +386,12 @@ func totalRow(mounts []mountinfo.Mount, cols []Column, opts Options) row {
 		sum.Used += m.Used
 		sum.Free += m.Free
 	}
+	// Labelled in both identifying columns, because either one may be the
+	// only one on screen: the default set shows the mount point and not the
+	// device, --columns can show either or both, and a total row whose
+	// leading cell is "-" is just a mystery row of numbers.
 	sum.Source = "total"
-	sum.MountPoint = "-"
+	sum.MountPoint = "total"
 	sum.FSType = "-"
 
 	cells := make([]string, len(cols))
@@ -368,10 +406,15 @@ func totalRow(mounts []mountinfo.Mount, cols []Column, opts Options) row {
 	return row{cells: cells, mount: sum}
 }
 
-func columnWidths(cols []Column, rows []row, f units.Formatter, posix bool, m textwidth.Measurer) []int {
+// columnWidths measures each column against its header and its widest cell.
+//
+// The layout is needed, not merely nice to have: a layout may rewrite a
+// header, and measuring one string while printing another leaves every
+// following column short by the difference.
+func columnWidths(cols []Column, rows []row, f units.Formatter, posix bool, m textwidth.Measurer, l Layout) []int {
 	widths := make([]int, len(cols))
 	for i, c := range cols {
-		widths[i] = m.StringWidth(Header(c, f, posix))
+		widths[i] = m.StringWidth(headerText(cols, i, Header(c, f, posix), l))
 	}
 	for _, r := range rows {
 		for i := range cols {

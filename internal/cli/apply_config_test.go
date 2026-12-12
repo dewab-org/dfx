@@ -394,17 +394,33 @@ func TestNoBarRemovesTheBarFromTheModifierBase(t *testing.T) {
 	}
 }
 
-func TestDefaultColumnsIncludeTypeAndBarEndToEnd(t *testing.T) {
+func TestDefaultColumnsEndToEnd(t *testing.T) {
 	f := parsedFlags(t, "")
 	cols, err := columnsFor(&f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !containsColumn(cols, "type") {
-		t.Errorf("default view lacks the filesystem type: %v", cols)
+	if !containsColumn(cols, "mount") {
+		t.Errorf("default view lacks the mount point: %v", cols)
 	}
 	if !containsColumn(cols, "bar") {
 		t.Errorf("default view lacks the usage graph: %v", cols)
+	}
+	if containsColumn(cols, "type") || containsColumn(cols, "source") {
+		t.Errorf("type or source is back in the default set: %v", cols)
+	}
+}
+
+func TestDroppedDefaultColumnsAreStillReachable(t *testing.T) {
+	// The two columns that left the default set must still be one modifier
+	// away, or dropping them from the default would have removed them.
+	f := parsedFlags(t, "", "--columns", "+source,+type")
+	cols, err := columnsFor(&f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsColumn(cols, "source") || !containsColumn(cols, "type") {
+		t.Errorf("--columns +source,+type did not restore them: %v", cols)
 	}
 }
 
@@ -532,7 +548,7 @@ func TestConfigBoxStyleAppliesAndFlagWins(t *testing.T) {
 
 func TestBoxStyleEndToEnd(t *testing.T) {
 	run := withConfig(t, "")
-	out, _, err := run("--color", "always", "--ambiguous-width", "wide")
+	out, _, err := run("--layout", "box", "--color", "always", "--ambiguous-width", "wide")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +556,7 @@ func TestBoxStyleEndToEnd(t *testing.T) {
 		t.Errorf("wide did not default to the ascii frame:\n%s", out)
 	}
 	// An explicit flag beats the policy-derived default.
-	out, _, err = run("--color", "always", "--ambiguous-width", "wide", "--box-style", "unicode")
+	out, _, err = run("--layout", "box", "--color", "always", "--ambiguous-width", "wide", "--box-style", "unicode")
 	if err != nil {
 		t.Fatal(err)
 	}

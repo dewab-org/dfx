@@ -308,10 +308,15 @@ func TestFrameAndColorAreIndependent(t *testing.T) {
 		wantFrame  bool
 		wantEscape bool
 	}{
-		{"color never keeps the frame", []string{"--color", "never"}, true, false},
-		{"color always into a buffer keeps both", []string{"--color", "always"}, true, true},
+		{"box with color never keeps the frame", []string{"--layout", "box", "--color", "never"}, true, false},
+		{"box with color always into a buffer keeps both", []string{"--layout", "box", "--color", "always"}, true, true},
+		// The default layout is frameless, so colour alone must not bring a
+		// frame back: that was the conflation this test exists to prevent,
+		// now pointing the other way.
+		{"airy with color always has color but no frame", []string{"--color", "always"}, false, true},
+		{"airy with color never has neither", []string{"--color", "never"}, false, false},
 		{"plain drops the frame", []string{"--plain", "--color", "never"}, false, false},
-		{"plain drops the frame even with color", []string{"--plain", "--color", "always"}, false, false},
+		{"plain drops color even when asked for it", []string{"--plain", "--color", "always"}, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, _, err := execute(t, tc.args...)
@@ -333,7 +338,7 @@ func TestFrameAndColorAreIndependent(t *testing.T) {
 // terminal mangles the Unicode one, and they should not have to turn color on
 // to get it.
 func TestBoxStyleIsReachableWithoutColor(t *testing.T) {
-	out, _, err := execute(t, "--box-style", "ascii", "--bar-style", "ascii", "--color", "never")
+	out, _, err := execute(t, "--layout", "box", "--box-style", "ascii", "--bar-style", "ascii", "--color", "never")
 	if err != nil {
 		t.Fatalf("dfx --box-style ascii: %v", err)
 	}
@@ -531,6 +536,54 @@ func TestFilterErrorsNameTheProblem(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("dfx -f %q: error %q does not mention %q", tc.expr, err, tc.want)
+		}
+	}
+}
+
+func TestLayoutFlagBeatsConfig(t *testing.T) {
+	run := withConfig(t, "[defaults]\nlayout = \"box\"\n")
+
+	out, _, err := run("--color", "never")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "┌") {
+		t.Errorf("config layout=box was not applied:\n%s", out)
+	}
+
+	out, _, err = run("--color", "never", "--layout", "airy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "┌") {
+		t.Errorf("--layout airy did not override the config:\n%s", out)
+	}
+}
+
+func TestUnknownLayoutIsRejectedByTheFlag(t *testing.T) {
+	_, errOut, err := execute(t, "--layout", "nope")
+	if err == nil {
+		t.Fatal("want an error for an unknown layout")
+	}
+	for _, want := range []string{"nope", "airy", "box"} {
+		if !strings.Contains(err.Error()+errOut, want) {
+			t.Errorf("error does not mention %q: %v %s", want, err, errOut)
+		}
+	}
+}
+
+func TestPosixAndJSONIgnoreTheLayout(t *testing.T) {
+	// Their shape is a contract; a layout must not reach them.
+	for _, args := range [][]string{
+		{"-P", "--layout", "box"},
+		{"--json", "--layout", "box"},
+	} {
+		out, _, err := execute(t, args...)
+		if err != nil {
+			t.Fatalf("dfx %v: %v", args, err)
+		}
+		if strings.Contains(out, "┌") || strings.Contains(out, "+-") {
+			t.Errorf("dfx %v drew a frame:\n%s", args, out)
 		}
 	}
 }

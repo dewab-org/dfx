@@ -48,6 +48,7 @@ type Defaults struct {
 
 	AmbiguousWidth *string `toml:"ambiguous_width"`
 	BoxStyle       *string `toml:"box_style"`
+	Layout         *string `toml:"layout"`
 }
 
 // Filters sets selection defaults that flags then override.
@@ -216,6 +217,11 @@ func (c Config) Validate() error {
 	if a := c.Defaults.AmbiguousWidth; a != nil {
 		if _, err := textwidth.ParsePolicy(*a); err != nil {
 			return fmt.Errorf("defaults.ambiguous_width: %w", err)
+		}
+	}
+	if l := c.Defaults.Layout; l != nil {
+		if _, err := render.ParseLayout(*l); err != nil {
+			return fmt.Errorf("defaults.layout: %w", err)
 		}
 	}
 	if b := c.Defaults.BoxStyle; b != nil {

@@ -206,21 +206,47 @@ func TestBarCellUnknownCapacityIsDim(t *testing.T) {
 	}
 }
 
-func TestDefaultColumnsIncludeTypeAndBar(t *testing.T) {
-	var hasType, hasBar bool
+func TestDefaultColumnsLeadWithMountAndIncludeBar(t *testing.T) {
+	if DefaultColumns[0] != ColMount {
+		t.Errorf("default view does not lead with the mount point: %v", DefaultColumns)
+	}
+	var hasBar bool
 	for _, c := range DefaultColumns {
-		switch c {
-		case ColType:
-			hasType = true
-		case ColBar:
+		if c == ColBar {
 			hasBar = true
 		}
 	}
-	if !hasType {
-		t.Error("default view does not include the filesystem type")
-	}
 	if !hasBar {
 		t.Error("default view does not include the usage graph")
+	}
+	// The device node and the filesystem type are deliberately not in the
+	// default set; they are reachable with --columns +source,+type. Asserted
+	// so that putting either back is a decision someone makes on purpose
+	// rather than a default that drifts.
+	for _, c := range DefaultColumns {
+		if c == ColSource || c == ColType {
+			t.Errorf("%s is back in the default set: %v", c, DefaultColumns)
+		}
+	}
+}
+
+func TestBarPrecedesCapacityInDefaults(t *testing.T) {
+	// The airy layout labels the pair once, as CAPACITY over the bar, and
+	// that only reads correctly when the bar comes first.
+	bar, cap := -1, -1
+	for i, c := range DefaultColumns {
+		switch c {
+		case ColBar:
+			bar = i
+		case ColCapacity:
+			cap = i
+		}
+	}
+	if bar < 0 || cap < 0 {
+		t.Fatalf("default set lacks bar or capacity: %v", DefaultColumns)
+	}
+	if bar+1 != cap {
+		t.Errorf("bar at %d, capacity at %d: want adjacent in that order", bar, cap)
 	}
 }
 

@@ -63,7 +63,13 @@ const starterConfig = `# dfx configuration.
 # width", or CJK locales. auto follows the locale; narrow or wide forces it.
 # ambiguous_width = "auto"
 
-# The table frame: unicode (box-drawing characters) or ascii (+ - |).
+# The shape of human-readable output: airy (no frame, dim uppercase labels)
+# or box (the full box-drawing frame). -P and --json are unaffected; their
+# shape is a contract with whatever parses them.
+# layout = "airy"
+
+# The table frame, which only the box layout draws: unicode (box-drawing
+# characters) or ascii (+ - |).
 # Unset, it is ascii when ambiguous characters are wide and unicode otherwise,
 # because every box-drawing character is ambiguous and a wide terminal cannot
 # line the unicode frame up.
