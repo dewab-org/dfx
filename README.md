@@ -73,8 +73,9 @@ dfx --no-collapse        # per-volume figures, noise still hidden
 dfx --only-snapshots     # just APFS/ZFS snapshots
 dfx -T noapfs            # exclude a filesystem type
 dfx -i                   # add inode columns
+dfx --plain              # no frame, for pipes and scripts
 dfx --no-bar             # hide the usage graph
-dfx --bar-style dots     # smooth, blocks, dots or ascii
+dfx --bar-style braille  # see "Usage graph" below
 dfx --theme catppuccin-mocha
 dfx --json               # machine-readable
 dfx -P                   # POSIX output for parsers
@@ -95,6 +96,42 @@ Available: `source`, `type`, `size`, `used`, `avail`, `use`, `bar`, `inodes`,
 Mixing a bare name with a modifier is rejected, because `size,+flags` could
 mean either "exactly these two" or "the defaults plus two".
 
+### Usage graph
+
+Ten styles. `smooth` is the default; it subdivides each cell eight ways with
+partial blocks, because a ten-cell bar of whole blocks cannot tell 91% from
+94%.
+
+```text
+smooth     ██████▌░░░      vertical   ██████▅▁▁▁
+blocks     ██████░░░░      braille    ⣿⣿⣿⣿⣿⡇⠤⠤⠤⠤
+dots       ●●●●●●····      pips       ▮▮▮▮▮▮▯▯▯▯
+ascii      ######----      squares    ▪▪▪▪▪▪▫▫▫▫
+ascii-dot  ######....      rings      ◉◉◉◉◉◉◌◌◌◌
+```
+
+Set with `--bar-style`, or `bar_style` in config. `--bar-width` sets the
+length, `--no-bar` removes it.
+
+### Terminals that treat ambiguous-width characters as wide
+
+If your terminal is set to render East-Asian-Ambiguous characters double-width
+(iTerm2 has the option, and it is the common default in CJK locales), use:
+
+```sh
+dfx --ambiguous-width wide
+```
+
+That makes dfx measure columns the way your terminal draws them, and it
+switches the table frame to ASCII, because every Unicode box-drawing set —
+light, heavy, double and rounded alike — is itself ambiguous-width and cannot
+align there. Set `ambiguous_width = "wide"` in config to make it permanent, or
+leave it at `auto`, which reads your locale.
+
+The `braille`, `pips`, `squares`, `rings`, `ascii` and `ascii-dot` bar styles
+are exact-width under either setting; `smooth`, `blocks`, `dots` and `vertical`
+are not, because their block and dot glyphs are ambiguous.
+
 ### Configuration
 
 ```sh
@@ -111,6 +148,8 @@ Read from `$DFX_CONFIG`, else `$XDG_CONFIG_HOME/dfx/config.toml`, else
 theme     = "catppuccin-mocha"
 bar_style = "smooth"
 bar_width = 12
+box_style = "unicode"      # or "ascii"
+ambiguous_width = "auto"   # auto | narrow | wide
 columns   = ["source", "type", "size", "used", "avail", "use", "bar", "mount"]
 
 [filters]

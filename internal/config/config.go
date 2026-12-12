@@ -11,6 +11,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/dewab-org/dfx/internal/render"
+	"github.com/dewab-org/dfx/internal/textwidth"
 )
 
 // EnvConfigPath names an environment variable holding an explicit config file
@@ -43,6 +44,9 @@ type Defaults struct {
 	Bar      *bool   `toml:"bar"`
 	BarStyle *string `toml:"bar_style"`
 	BarWidth *int    `toml:"bar_width"`
+
+	AmbiguousWidth *string `toml:"ambiguous_width"`
+	BoxStyle       *string `toml:"box_style"`
 }
 
 // Filters sets selection defaults that flags then override.
@@ -190,6 +194,16 @@ func (c Config) Validate() error {
 	if w := c.Defaults.BarWidth; w != nil {
 		if *w < 1 || *w > render.MaxBarWidth {
 			return fmt.Errorf("defaults.bar_width = %d: want 1-%d", *w, render.MaxBarWidth)
+		}
+	}
+	if a := c.Defaults.AmbiguousWidth; a != nil {
+		if _, err := textwidth.ParsePolicy(*a); err != nil {
+			return fmt.Errorf("defaults.ambiguous_width: %w", err)
+		}
+	}
+	if b := c.Defaults.BoxStyle; b != nil {
+		if _, err := render.ParseBoxStyle(*b); err != nil {
+			return fmt.Errorf("defaults.box_style: %w", err)
 		}
 	}
 	if s := c.Filters.Snapshots; s != nil {

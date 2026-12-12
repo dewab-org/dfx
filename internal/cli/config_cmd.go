@@ -50,10 +50,25 @@ const starterConfig = `# dfx configuration.
 # total   = false
 
 # The usage graph in the "bar" column.
-# Styles: smooth (partial blocks), blocks, dots, ascii.
+# Styles: smooth (partial blocks), blocks, dots, ascii, ascii-dot, braille,
+#         vertical, pips, squares, rings.
+# braille, pips, squares, rings and the ascii styles use only characters
+# that every terminal draws one cell wide.
 # bar       = true
 # bar_style = "smooth"
-# bar_width = 10
+# bar_width = 10   # counts characters, not terminal cells
+
+# How to measure East-Asian-ambiguous characters (the blocks used by smooth,
+# blocks and vertical, and dots) when aligning columns. Some terminals draw
+# them two cells wide, such as iTerm2 with "Ambiguous characters are double
+# width", or CJK locales. auto follows the locale; narrow or wide forces it.
+# ambiguous_width = "auto"
+
+# The table frame: unicode (box-drawing characters) or ascii (+ - |).
+# Unset, it is ascii when ambiguous characters are wide and unicode otherwise,
+# because every box-drawing character is ambiguous and a wide terminal cannot
+# line the unicode frame up.
+# box_style = "unicode"
 
 # On macOS, report an APFS container as one row carrying the container's
 # real usage, rather than one row per volume. Does not apply to -P or --json.

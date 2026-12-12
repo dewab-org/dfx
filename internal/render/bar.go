@@ -20,6 +20,20 @@ const (
 	BarDots BarStyle = "dots"
 	// BarAscii uses only ASCII, for terminals and fonts that mangle the rest.
 	BarAscii BarStyle = "ascii"
+	// BarAsciiDot is BarAscii with a dotted track.
+	BarAsciiDot BarStyle = "ascii-dot"
+	// BarBraille fills with full braille cells against a dotted track. Every
+	// glyph is East-Asian-Width Narrow.
+	BarBraille BarStyle = "braille"
+	// BarVertical fills with full blocks against a low baseline, with
+	// partial-height blocks for the edge cell.
+	BarVertical BarStyle = "vertical"
+	// BarPips fills with solid against hollow rectangles. Narrow.
+	BarPips BarStyle = "pips"
+	// BarSquares fills with solid against hollow small squares. Narrow.
+	BarSquares BarStyle = "squares"
+	// BarRings fills with fisheyes against dotted circles. Narrow.
+	BarRings BarStyle = "rings"
 )
 
 // DefaultBarStyle is the style used when none is requested.
@@ -47,6 +61,13 @@ var barStyles = map[BarStyle]barGlyphs{
 	},
 	BarDots:  {full: '●', empty: '·'},
 	BarAscii: {full: '#', empty: '-'},
+	// Braille has one partial glyph, so each cell has two sub-steps.
+	BarBraille:  {full: '⣿', empty: '⠤', partial: []rune{'⡇'}},
+	BarVertical: {full: '█', empty: '▁', partial: []rune{'▂', '▃', '▄', '▅', '▆', '▇'}},
+	BarPips:     {full: '▮', empty: '▯'},
+	BarSquares:  {full: '▪', empty: '▫'},
+	BarRings:    {full: '◉', empty: '◌'},
+	BarAsciiDot: {full: '#', empty: '.'},
 }
 
 // ParseBarStyle resolves a style name.
@@ -73,8 +94,9 @@ func KnownBarStyles() string {
 
 // Bar renders a usage graph of the given width for a fraction in [0,1].
 //
-// The returned string is always exactly width cells wide, so it does not
-// disturb column alignment. Every glyph used is single-width.
+// The returned string is always exactly width glyphs long. Glyph count is not
+// display width: some styles use East-Asian-Width Ambiguous glyphs, which a
+// terminal may draw two cells wide, so the caller pads using a measured width.
 func Bar(fraction float64, style BarStyle, width int) string {
 	if width <= 0 {
 		return ""
@@ -91,20 +113,21 @@ func Bar(fraction float64, style BarStyle, width int) string {
 		fraction = 1
 	}
 
-	// Work in eighths so partial glyphs are available when the style has them.
-	const subCells = 8
+	// The cell divides into len(partial)+1 sub-steps: smooth has seven
+	// partial glyphs and so eight steps, braille one and so two.
+	k := len(g.partial)
 	total := fraction * float64(width)
 	full := int(total)
-	remainder := int((total - float64(full)) * subCells)
+	bucket := int((total - float64(full)) * float64(k+1))
 
-	if len(g.partial) == 0 {
+	if k == 0 {
 		// Without partial glyphs, round to the nearest whole cell rather than
 		// truncating, so 99% of a 10-cell bar does not read as 90%.
 		full = int(total + 0.5)
-		remainder = 0
+		bucket = 0
 	}
 	if full > width {
-		full, remainder = width, 0
+		full, bucket = width, 0
 	}
 
 	var b strings.Builder
@@ -113,13 +136,12 @@ func Bar(fraction float64, style BarStyle, width int) string {
 		b.WriteRune(g.full)
 	}
 	cells := full
-	if remainder > 0 && cells < width {
-		// partial has 7 entries for eighths 1..7.
-		idx := remainder - 1
-		if idx >= len(g.partial) {
-			idx = len(g.partial) - 1
+	if bucket > 0 && cells < width {
+		// Bucket 0 is "no partial glyph", so partial[bucket-1].
+		if bucket > k {
+			bucket = k
 		}
-		b.WriteRune(g.partial[idx])
+		b.WriteRune(g.partial[bucket-1])
 		cells++
 	}
 	for ; cells < width; cells++ {

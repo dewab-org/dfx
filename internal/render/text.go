@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/dewab-org/dfx/internal/mountinfo"
+	"github.com/dewab-org/dfx/internal/textwidth"
 	"github.com/dewab-org/dfx/internal/units"
 )
 
@@ -27,7 +27,91 @@ type Options struct {
 	// uses DefaultBarWidth; a negative one omits the bar's content, which is
 	// what --no-bar does by dropping the column instead.
 	BarStyle BarStyle
+	// BarWidth counts glyphs, not cells.
 	BarWidth int
+
+	// AmbiguousWidth says how East-Asian-Width Ambiguous characters are
+	// measured when aligning columns. The zero value follows the locale.
+	AmbiguousWidth textwidth.Policy
+
+	// BoxStyle selects the table frame. Empty derives it from the resolved
+	// ambiguous-width policy; see boxStyle.
+	BoxStyle BoxStyle
+}
+
+// BoxStyle names a table frame glyph set.
+type BoxStyle string
+
+// The available frame styles.
+const (
+	// BoxUnicode draws the frame with box-drawing characters.
+	BoxUnicode BoxStyle = "unicode"
+	// BoxAscii draws it with + - and |, which are East-Asian Narrow.
+	BoxAscii BoxStyle = "ascii"
+)
+
+// boxGlyphs is one frame glyph set.
+type boxGlyphs struct {
+	h, v       string
+	tl, tm, tr string
+	ml, mm, mr string
+	bl, bm, br string
+}
+
+var boxStyles = map[BoxStyle]boxGlyphs{
+	BoxUnicode: {
+		h: "─", v: "│",
+		tl: "┌", tm: "┬", tr: "┐",
+		ml: "├", mm: "┼", mr: "┤",
+		bl: "└", bm: "┴", br: "┘",
+	},
+	BoxAscii: {
+		h: "-", v: "|",
+		tl: "+", tm: "+", tr: "+",
+		ml: "+", mm: "+", mr: "+",
+		bl: "+", bm: "+", br: "+",
+	},
+}
+
+// ParseBoxStyle resolves a frame style name. The empty string means "not
+// chosen" and is returned as such, so the default can follow the width policy.
+func ParseBoxStyle(name string) (BoxStyle, error) {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" {
+		return "", nil
+	}
+	b := BoxStyle(n)
+	if _, ok := boxStyles[b]; !ok {
+		return "", fmt.Errorf("unknown box style %q (known: ascii, unicode)", name)
+	}
+	return b, nil
+}
+
+// boxStyle returns the frame glyphs. Unless one was chosen explicitly, the
+// default is ascii when ambiguous characters are measured wide and unicode
+// otherwise.
+//
+// Under a wide policy the Unicode frame is known broken rather than merely
+// less pretty: every box-drawing variant (light, heavy, double, rounded) is
+// East-Asian Ambiguous, so the terminal draws the rules and separators
+// double-width and no cell padding can make them line up with the content.
+// ASCII + - | are Narrow and align under any policy. An explicit choice still
+// wins, including unicode under wide.
+func (o Options) boxStyle() boxGlyphs {
+	if o.BoxStyle != "" {
+		if g, ok := boxStyles[o.BoxStyle]; ok {
+			return g
+		}
+	}
+	if o.measurer().Wide() {
+		return boxStyles[BoxAscii]
+	}
+	return boxStyles[BoxUnicode]
+}
+
+// measurer returns the width measurer for the configured policy.
+func (o Options) measurer() textwidth.Measurer {
+	return textwidth.New(o.AmbiguousWidth)
 }
 
 // barStyle returns the configured style, falling back to the default so a
@@ -50,27 +134,29 @@ func (o Options) barWidth() int {
 // Table writes a boxed, optionally coloured table. This is the default
 // human-facing output.
 func Table(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
+	m := opts.measurer()
+	bx := opts.boxStyle()
 	rows := buildRows(mounts, opts)
-	widths := columnWidths(opts.Columns, rows, opts.Formatter, false)
+	widths := columnWidths(opts.Columns, rows, opts.Formatter, false, m)
 
 	// Top rule.
-	if err := rule(w, widths, "┌", "┬", "┐"); err != nil {
+	if err := rule(w, widths, bx.h, bx.tl, bx.tm, bx.tr); err != nil {
 		return err
 	}
 
 	// Header.
 	cells := make([]string, len(opts.Columns))
 	for i, c := range opts.Columns {
-		cells[i] = pad(Header(c, opts.Formatter, false), widths[i], RightAligned(c))
+		cells[i] = pad(Header(c, opts.Formatter, false), widths[i], RightAligned(c), m)
 		if opts.Color {
 			cells[i] = opts.Theme.Header(cells[i])
 		}
 	}
-	if _, err := fmt.Fprintf(w, "│ %s │\n", strings.Join(cells, " │ ")); err != nil {
+	if _, err := fmt.Fprintf(w, "%s %s %s\n", bx.v, strings.Join(cells, " "+bx.v+" "), bx.v); err != nil {
 		return err
 	}
 
-	if err := rule(w, widths, "├", "┼", "┤"); err != nil {
+	if err := rule(w, widths, bx.h, bx.ml, bx.mm, bx.mr); err != nil {
 		return err
 	}
 
@@ -80,33 +166,44 @@ func Table(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
 			if c == ColBar {
 				// Rendered and coloured in one step, because the filled and
 				// unfilled halves take different colours.
-				cells[i] = barCell(r.mount.Capacity(), r.mount.Used+r.mount.Free > 0,
-					opts.barStyle(), opts.barWidth(), opts.Color, opts.Theme)
+				//
+				// It is padded like every other cell: an ambiguous-glyph
+				// bar changes display width with its fill, so without this
+				// the box goes ragged. Padding is measured on the bare
+				// glyphs, not the string with its escapes.
+				frac, known := r.mount.Capacity(), r.mount.Used+r.mount.Free > 0
+				style, width := opts.barStyle(), opts.barWidth()
+				text := barCell(frac, known, style, width, opts.Color, opts.Theme)
+				if gap := widths[i] - m.StringWidth(Bar(frac, style, width)); gap > 0 {
+					text += strings.Repeat(" ", gap)
+				}
+				cells[i] = text
 				continue
 			}
-			text := pad(r.cells[i], widths[i], RightAligned(c))
+			text := pad(r.cells[i], widths[i], RightAligned(c), m)
 			if opts.Color {
 				text = opts.Theme.Cell(c, r.mount, text)
 			}
 			cells[i] = text
 		}
-		if _, err := fmt.Fprintf(w, "│ %s │\n", strings.Join(cells, " │ ")); err != nil {
+		if _, err := fmt.Fprintf(w, "%s %s %s\n", bx.v, strings.Join(cells, " "+bx.v+" "), bx.v); err != nil {
 			return err
 		}
 	}
 
-	return rule(w, widths, "└", "┴", "┘")
+	return rule(w, widths, bx.h, bx.bl, bx.bm, bx.br)
 }
 
 // Plain writes space-separated columns with no colour and no box drawing, for
 // a terminal that cannot handle them or a human piping to less.
 func Plain(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
+	m := opts.measurer()
 	rows := buildRows(mounts, opts)
-	widths := columnWidths(opts.Columns, rows, opts.Formatter, false)
+	widths := columnWidths(opts.Columns, rows, opts.Formatter, false, m)
 
 	cells := make([]string, len(opts.Columns))
 	for i, c := range opts.Columns {
-		cells[i] = pad(Header(c, opts.Formatter, false), widths[i], RightAligned(c))
+		cells[i] = pad(Header(c, opts.Formatter, false), widths[i], RightAligned(c), m)
 	}
 	if _, err := fmt.Fprintln(w, strings.TrimRight(strings.Join(cells, "  "), " ")); err != nil {
 		return err
@@ -114,7 +211,7 @@ func Plain(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
 
 	for _, r := range rows {
 		for i, c := range opts.Columns {
-			cells[i] = pad(r.cells[i], widths[i], RightAligned(c))
+			cells[i] = pad(r.cells[i], widths[i], RightAligned(c), m)
 		}
 		if _, err := fmt.Fprintln(w, strings.TrimRight(strings.Join(cells, "  "), " ")); err != nil {
 			return err
@@ -131,12 +228,13 @@ func Plain(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
 // filesystem: it has no single device node, and no parser expects one.
 func POSIX(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
 	cols := POSIXColumns
+	m := opts.measurer()
 	rows := buildRowsWith(mounts, cols, opts)
-	widths := columnWidths(cols, rows, opts.Formatter, true)
+	widths := columnWidths(cols, rows, opts.Formatter, true, m)
 
 	cells := make([]string, len(cols))
 	for i, c := range cols {
-		cells[i] = pad(Header(c, opts.Formatter, true), widths[i], RightAligned(c))
+		cells[i] = pad(Header(c, opts.Formatter, true), widths[i], RightAligned(c), m)
 	}
 	if _, err := fmt.Fprintln(w, strings.TrimRight(strings.Join(cells, " "), " ")); err != nil {
 		return err
@@ -144,7 +242,7 @@ func POSIX(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
 
 	for _, r := range rows {
 		for i, c := range cols {
-			cells[i] = pad(r.cells[i], widths[i], RightAligned(c))
+			cells[i] = pad(r.cells[i], widths[i], RightAligned(c), m)
 		}
 		if _, err := fmt.Fprintln(w, strings.TrimRight(strings.Join(cells, " "), " ")); err != nil {
 			return err
@@ -270,14 +368,14 @@ func totalRow(mounts []mountinfo.Mount, cols []Column, opts Options) row {
 	return row{cells: cells, mount: sum}
 }
 
-func columnWidths(cols []Column, rows []row, f units.Formatter, posix bool) []int {
+func columnWidths(cols []Column, rows []row, f units.Formatter, posix bool, m textwidth.Measurer) []int {
 	widths := make([]int, len(cols))
 	for i, c := range cols {
-		widths[i] = utf8.RuneCountInString(Header(c, f, posix))
+		widths[i] = m.StringWidth(Header(c, f, posix))
 	}
 	for _, r := range rows {
 		for i := range cols {
-			if n := utf8.RuneCountInString(r.cells[i]); n > widths[i] {
+			if n := m.StringWidth(r.cells[i]); n > widths[i] {
 				widths[i] = n
 			}
 		}
@@ -285,10 +383,11 @@ func columnWidths(cols []Column, rows []row, f units.Formatter, posix bool) []in
 	return widths
 }
 
-// pad aligns text to width, counting runes rather than bytes so that a mount
-// point with non-ASCII characters does not skew the columns.
-func pad(text string, width int, right bool) string {
-	n := utf8.RuneCountInString(text)
+// pad aligns text to width, counting display cells rather than bytes or runes
+// so that a mount point with wide or combining characters does not skew the
+// columns.
+func pad(text string, width int, right bool, m textwidth.Measurer) string {
+	n := m.StringWidth(text)
 	if n >= width {
 		return text
 	}
@@ -299,10 +398,10 @@ func pad(text string, width int, right bool) string {
 	return text + fill
 }
 
-func rule(w io.Writer, widths []int, left, mid, right string) error {
+func rule(w io.Writer, widths []int, h, left, mid, right string) error {
 	parts := make([]string, len(widths))
 	for i, n := range widths {
-		parts[i] = strings.Repeat("─", n+2)
+		parts[i] = strings.Repeat(h, n+2)
 	}
 	_, err := fmt.Fprintf(w, "%s%s%s\n", left, strings.Join(parts, mid), right)
 	return err

@@ -14,6 +14,7 @@ import (
 	"github.com/dewab-org/dfx/internal/config"
 	"github.com/dewab-org/dfx/internal/mountinfo"
 	"github.com/dewab-org/dfx/internal/render"
+	"github.com/dewab-org/dfx/internal/textwidth"
 	"github.com/dewab-org/dfx/internal/units"
 )
 
@@ -52,6 +53,9 @@ type flags struct {
 	noBar    bool
 	barStyle string
 	barWidth int
+
+	ambiguousWidth string
+	boxStyle       string
 
 	noConfig bool
 
@@ -137,7 +141,11 @@ rules would hide.`),
 	fs.BoolVar(&f.bar, "bar", false, "show the usage graph (default)")
 	fs.BoolVar(&f.noBar, "no-bar", false, "hide the usage graph")
 	fs.StringVar(&f.barStyle, "bar-style", string(render.DefaultBarStyle), "usage graph style ("+render.KnownBarStyles()+")")
-	fs.IntVar(&f.barWidth, "bar-width", render.DefaultBarWidth, "usage graph width in columns")
+	fs.IntVar(&f.barWidth, "bar-width", render.DefaultBarWidth, "usage graph width in characters")
+	fs.StringVar(&f.boxStyle, "box-style", "",
+		"table frame: unicode or ascii (default unicode, or ascii when ambiguous width is wide)")
+	fs.StringVar(&f.ambiguousWidth, "ambiguous-width", "auto",
+		"width of East-Asian-ambiguous characters: auto (follow locale), narrow or wide")
 
 	showVersion := fs.BoolP("version", "v", false, "print version and exit")
 
@@ -218,6 +226,16 @@ func run(f *flags, args []string, stdout io.Writer) error {
 		return fmt.Errorf("--bar-width %d out of range 1-%d", f.barWidth, render.MaxBarWidth)
 	}
 
+	ambiguous, err := textwidth.ParsePolicy(f.ambiguousWidth)
+	if err != nil {
+		return fmt.Errorf("--ambiguous-width: %w", err)
+	}
+
+	box, err := render.ParseBoxStyle(f.boxStyle)
+	if err != nil {
+		return fmt.Errorf("--box-style: %w", err)
+	}
+
 	useColor, err := resolveColor(f.color, stdout)
 	if err != nil {
 		return err
@@ -231,6 +249,9 @@ func run(f *flags, args []string, stdout io.Writer) error {
 		Total:     f.total,
 		BarStyle:  barStyle,
 		BarWidth:  f.barWidth,
+
+		AmbiguousWidth: ambiguous,
+		BoxStyle:       box,
 	}
 
 	switch {
@@ -238,7 +259,18 @@ func run(f *flags, args []string, stdout io.Writer) error {
 		return render.JSON(stdout, mounts)
 	case f.posix:
 		return render.POSIX(stdout, mounts, ropts)
-	case f.plain || !useColor:
+	case f.plain:
+		// --plain is the only thing that drops the frame. The frame and the
+		// color are separate concerns, and this used to route on useColor,
+		// which conflated them two ways: `--color never` silently dropped the
+		// box as well, making --box-style unreachable for anyone who wanted an
+		// uncolored frame, and `--color always | cat` lost its color because a
+		// pipe is not a terminal.
+		//
+		// Terminal detection now governs color alone, so the shape of the
+		// output never depends on invisible context. A pipe therefore keeps
+		// the box; -P, --json and --plain are the ways to ask for something a
+		// program can read, and they are all explicit.
 		return render.Plain(stdout, mounts, ropts)
 	default:
 		return render.Table(stdout, mounts, ropts)
@@ -373,12 +405,18 @@ func resolveColor(when string, out io.Writer) (bool, error) {
 		if _, ok := os.LookupEnv("NO_COLOR"); ok {
 			return false, nil
 		}
-		f, ok := out.(*os.File)
-		if !ok {
-			return false, nil
-		}
-		return term.IsTerminal(int(f.Fd())), nil
+		return isTerminal(out), nil
 	default:
 		return false, fmt.Errorf("invalid --color %q: want auto, always or never", when)
 	}
+}
+
+// isTerminal reports whether out is a terminal, so the renderer choice and the
+// color choice can be made independently of one another.
+func isTerminal(out io.Writer) bool {
+	f, ok := out.(*os.File)
+	if !ok {
+		return false
+	}
+	return term.IsTerminal(int(f.Fd()))
 }

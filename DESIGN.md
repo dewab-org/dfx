@@ -373,15 +373,58 @@ shadows a shipped one, so `ansi` can be rethemed without renaming it everywhere.
 The default view carries a graph of capacity alongside the percentage, because
 the shape of a row is readable at a glance in a way a number is not.
 
-- Styles: `smooth` (the default), `blocks`, `dots`, `ascii`. `smooth` uses
-  partial eighth-width blocks, which matters because a ten-cell bar of whole
-  blocks cannot tell 91% from 94%. `ascii` exists for terminals and fonts that
-  mangle the rest.
-- Width is configurable, default 10 cells, capped at 100. A bar is a
-  glance-value graph, not a chart.
-- Every glyph used is single-width, and a bar is always exactly its configured
-  width whatever the fraction, so it cannot make the table ragged. There is a
-  test asserting this across every style, width and fraction.
+### Styles
+
+| style | full | track | partials | sub-steps per cell |
+| --- | --- | --- | --- | --- |
+| `smooth` (default) | `█` | `░` | `▏▎▍▌▋▊▉` | 8 |
+| `vertical` | `█` | `▁` | `▂▃▄▅▆▇` | 7 |
+| `blocks` | `█` | `░` | — | 1 |
+| `dots` | `●` | `·` | — | 1 |
+| `braille` | `⣿` | `⠤` | `⡇` | 2 |
+| `pips` | `▮` | `▯` | — | 1 |
+| `squares` | `▪` | `▫` | — | 1 |
+| `rings` | `◉` | `◌` | — | 1 |
+| `ascii` | `#` | `-` | — | 1 |
+| `ascii-dot` | `#` | `.` | — | 1 |
+
+Sub-steps matter: a ten-cell bar of whole blocks cannot tell 91% from 94%.
+`smooth` subdivides each cell eight ways with partial-width blocks, which is
+why it is the default.
+
+`vertical` encodes the boundary cell's partial as **height** rather than
+width, so the bar has a ramped trailing edge instead of a narrowing sliver:
+
+```text
+  25%  ███▁▁▁▁▁▁▁▁▁
+  50%  ██████▁▁▁▁▁▁
+  91%  ██████████▇▁
+ 100%  ████████████
+```
+
+`braille` gets exactly two sub-steps, because a braille cell is two dot
+columns wide: a half cell is the left column, `⡇`. Its track is `⠤`, a dotted
+baseline. `⠿` was rejected as too dense to contrast with `⣿`, and the blank
+`⠀` as invisible, which loses the "how much is left" cue entirely.
+
+### Resolution and rounding
+
+The partial-glyph arithmetic is generic in the number of partials. With `k`
+partial glyphs the sub-cell divides into `k+1` buckets, and
+`bucket = int(remainder * (k+1))` selects one, with bucket 0 meaning no
+partial glyph. That is backward compatible with the original hardcoded eighths
+(`k=7` gives eight buckets) and it is what keeps `braille` honest: a naive
+implementation would treat any 1% remainder as a half cell.
+
+Where a style has no partial glyphs it **rounds to the nearest cell** rather
+than truncating. Truncating would make 99% of a ten-cell bar read as 90%,
+which is the one thing a usage graph must not do.
+
+### Other properties
+
+- Width is configurable, default 10, capped at 100. A bar is a glance-value
+  graph, not a chart. The width counts **glyphs**, not display cells; see the
+  ambiguous-width section for when those differ.
 - The filled and unfilled portions are colored separately — capacity color and
   `track` — so an empty bar reads as background rather than as data.
 - Disableable with `--no-bar`, or `bar = false` in config, or by dropping the
@@ -389,9 +432,94 @@ the shape of a row is readable at a glance in a way a number is not.
 - Omitted from `-P` and absent from `--json`, both of which carry the capacity
   as a number instead.
 
-Where a bar without partial glyphs has to round, it rounds to the nearest cell
-rather than truncating: truncating would make 99% of a ten-cell bar read as
-90%, which is the one thing a usage graph must not do.
+## Display width, and the ambiguous-width problem
+
+Column alignment needs the *display width* of a string, not its rune count.
+dfx got this wrong until the two were measured, and there were two distinct
+bugs.
+
+### Ambiguous-width glyphs
+
+`█ ▏▎▍▌▋▊▉ ● ·` are all Unicode East-Asian-Width **Ambiguous**. A terminal
+configured to treat ambiguous characters as wide — iTerm2 has the setting, and
+it is common in CJK locales — renders them double-width. So `smooth`, `blocks`,
+`dots` and `vertical` all made the table ragged there.
+
+Worse than simply doubling: a bar's own length *varied with its fill*, because
+`█` is Ambiguous while its `░` track is Narrow. Measured, a ten-glyph `smooth`
+bar occupies 10 cells empty, **17 at 50%**, and 20 full.
+
+Counter-intuitively, braille is the safest non-ASCII option: all of
+U+2800–28FF is Narrow, as are `▮▯`, `▪▫`, `◼◻` and `◉◌`. So `braille`, `pips`,
+`squares`, `rings` and the two ASCII styles are exact under either policy, and
+they are what to reach for on a wide-ambiguous terminal.
+
+### Decomposed Unicode
+
+macOS APFS stores filenames in NFD. `/Volumes/Café` therefore arrives as 14
+runes occupying 13 cells, so *every* non-ASCII volume name was misaligned,
+independently of any terminal setting. The same fix covers both: measure with
+`github.com/mattn/go-runewidth` rather than counting runes.
+
+### The policy
+
+`--ambiguous-width auto|narrow|wide`, or `ambiguous_width` in config. `auto`
+resolves from the locale via `runewidth.IsEastAsian`, which reads
+`LC_ALL`/`LC_CTYPE`/`LANG`.
+
+The measurer is built from `runewidth.NewCondition` rather than the package's
+global condition, so loading a config never mutates process-wide state and two
+policies can coexist within one process. That is what makes the tests able to
+assert both at once.
+
+`-P` is unaffected by the config file, as with everything else, so it resolves
+`auto` from the locale. It still aligns correctly; the config simply cannot
+reach it.
+
+### Frame style
+
+Box-drawing characters are Ambiguous too — and not just the light set:
+`┃━┏┳┓`, `║═╔╦╗` and `╭╮╰╯` are all Ambiguous as well. There is **no** Unicode
+frame that aligns under a wide-ambiguous terminal, and no amount of cell
+padding fixes the frame itself.
+
+So `--box-style unicode|ascii`, or `box_style` in config. The ASCII frame uses
+`+`, `-` and `|`, all Narrow.
+
+When the resolved width policy is `wide`, the box style defaults to `ascii`,
+because there the Unicode frame is *known broken* rather than merely less
+pretty. An explicit `--box-style unicode` still wins. This is the same shape of
+decision as collapsing being a human-output default: the default follows what
+can actually work, and the flag overrides it.
+
+### Color and the frame are independent
+
+`--plain` is the only thing that removes the frame. Terminal detection governs
+color alone.
+
+This was originally conflated — the renderer was chosen from the color
+decision — and it was wrong in both directions. `--color never` silently
+dropped the box as well as the escapes, which made `--box-style` unreachable
+for the very person most likely to want it, someone whose terminal mangles the
+Unicode frame. And `--color always` lost its color whenever stdout was not a
+terminal, which defeats the only reason to write `--color always`.
+
+The consequence is that a pipe keeps the box. That is deliberate: the shape of
+the output should not depend on context the command line does not reveal, and
+`-P`, `--json` and `--plain` are all explicit ways to ask for something a
+program can read.
+
+### Known limitation
+
+`bar_width` counts glyphs, not cells. Under a wide-ambiguous policy an
+ambiguous-glyph bar therefore occupies more cells than its configured width.
+Padding keeps the table square, but such a bar is not a consistent visual
+length across rows.
+
+Making width mean cells would need per-glyph accounting across mixed-width
+glyph sets — `█` is two cells while `░` is one — and the effective resolution
+would silently halve. Not worth it: under the default policy on a non-CJK
+locale every style is exact, and the five Narrow styles are exact under either.
 
 ## Column selection
 

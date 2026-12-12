@@ -450,6 +450,8 @@ func TestInvalidBarSettingsAreRejected(t *testing.T) {
 		{"--bar-width", "-1"},
 		{"--bar-width", "1000"},
 		{"--bar", "--no-bar"},
+		{"--ambiguous-width", "double"},
+		{"--box-style", "double"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			if _, _, err := run(append(args, "--color", "never")...); err == nil {
@@ -463,6 +465,8 @@ func TestInvalidBarSettingsAreRejected(t *testing.T) {
 		"[defaults]\nbar_style = \"sparkline\"\n",
 		"[defaults]\nbar_width = 0\n",
 		"[defaults]\nbar_width = 500\n",
+		"[defaults]\nambiguous_width = \"double\"\n",
+		"[defaults]\nbox_style = \"double\"\n",
 	} {
 		badRun := withConfig(t, cfg)
 		if _, _, err := badRun("--color", "never"); err == nil {
@@ -487,5 +491,58 @@ track = "#112233"
 	}
 	if !strings.Contains(out, "\x1b[38;2;17;34;51m") {
 		t.Errorf("config track colour not used in the bar:\n%q", out)
+	}
+}
+
+func TestConfigAmbiguousWidthAppliesAndFlagWins(t *testing.T) {
+	cfg := "[defaults]\nambiguous_width = \"wide\"\n"
+	if f := parsedFlags(t, cfg); f.ambiguousWidth != "wide" {
+		t.Errorf("ambiguous_width = %q, want wide from config", f.ambiguousWidth)
+	}
+	// A flag naming the built-in default must still beat the config, which
+	// only fs.Changed can distinguish from "not given".
+	if f := parsedFlags(t, cfg, "--ambiguous-width", "auto"); f.ambiguousWidth != "auto" {
+		t.Errorf("ambiguous_width = %q, want the flag to win", f.ambiguousWidth)
+	}
+	if f := parsedFlags(t, ""); f.ambiguousWidth != "auto" {
+		t.Errorf("default ambiguous_width = %q, want auto", f.ambiguousWidth)
+	}
+}
+
+func TestNewBarStylesAreAcceptedEndToEnd(t *testing.T) {
+	run := withConfig(t, "")
+	for _, style := range []string{"braille", "vertical", "pips", "squares", "rings", "ascii-dot"} {
+		if _, _, err := run("--bar-style", style, "--color", "never"); err != nil {
+			t.Errorf("--bar-style %s rejected: %v", style, err)
+		}
+	}
+}
+
+func TestConfigBoxStyleAppliesAndFlagWins(t *testing.T) {
+	cfg := "[defaults]\nbox_style = \"ascii\"\n"
+	if f := parsedFlags(t, cfg); f.boxStyle != "ascii" {
+		t.Errorf("box_style = %q, want ascii from config", f.boxStyle)
+	}
+	if f := parsedFlags(t, cfg, "--box-style", "unicode"); f.boxStyle != "unicode" {
+		t.Errorf("box_style = %q, want the flag to win", f.boxStyle)
+	}
+}
+
+func TestBoxStyleEndToEnd(t *testing.T) {
+	run := withConfig(t, "")
+	out, _, err := run("--color", "always", "--ambiguous-width", "wide")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "┌") || !strings.Contains(out, "+-") {
+		t.Errorf("wide did not default to the ascii frame:\n%s", out)
+	}
+	// An explicit flag beats the policy-derived default.
+	out, _, err = run("--color", "always", "--ambiguous-width", "wide", "--box-style", "unicode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "┌") {
+		t.Errorf("--box-style unicode ignored under wide:\n%s", out)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dewab-org/dfx/internal/mountinfo"
+	"github.com/dewab-org/dfx/internal/textwidth"
 	"github.com/dewab-org/dfx/internal/units"
 )
 
@@ -463,5 +464,188 @@ func TestParseColumnsRemovingEverythingIsAnError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "no columns") {
 		t.Errorf("error does not say the set is empty: %v", err)
+	}
+}
+
+// boxStripper removes the table's own drawing characters. They are themselves
+// East-Asian Ambiguous, so under a wide policy a terminal draws every one
+// double-width and no cell padding can compensate; that is a known limit of
+// the box, not of the cell content these tests are about.
+var boxStripper = strings.NewReplacer(
+	"│", "", "─", "", "┌", "", "┬", "", "┐", "",
+	"├", "", "┼", "", "┤", "", "└", "", "┴", "", "┘", "")
+
+// tableWidths returns the display width of each row's cell content under the
+// given policy, ignoring the box-drawing characters and the rules.
+func tableWidths(out string, p textwidth.Policy) []int {
+	m := textwidth.New(p)
+	var ws []int
+	for _, l := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		l = boxStripper.Replace(stripANSI(l))
+		if l == "" {
+			continue
+		}
+		ws = append(ws, m.StringWidth(l))
+	}
+	return ws
+}
+
+func TestTableNotRaggedWhenAmbiguousIsWide(t *testing.T) {
+	// Regression: smooth uses block glyphs that are East-Asian Ambiguous, so
+	// under a wide policy a bar's width varied with its fill (10 cells empty,
+	// 17 at half, 20 full) and the table went ragged. Compared by display
+	// width, not rune count, which would hide exactly this.
+	mounts := append(sample(),
+		mountinfo.Mount{Source: "/dev/e", MountPoint: "/empty", FSType: "apfs", Total: 100, Used: 0, Free: 100, Local: true},
+		mountinfo.Mount{Source: "/dev/f", MountPoint: "/full", FSType: "apfs", Total: 100, Used: 100, Free: 0, Local: true},
+	)
+	for _, color := range []bool{false, true} {
+		for _, p := range []textwidth.Policy{textwidth.Narrow, textwidth.Wide} {
+			o := opts()
+			o.Columns = DefaultColumns
+			o.Color = color
+			o.BarStyle = BarSmooth
+			o.AmbiguousWidth = p
+			theme, _ := LookupTheme("catppuccin-mocha")
+			o.Theme = theme
+
+			var buf strings.Builder
+			if err := Table(&buf, mounts, o); err != nil {
+				t.Fatal(err)
+			}
+			ws := tableWidths(buf.String(), p)
+			for _, w := range ws {
+				if w != ws[0] {
+					t.Fatalf("ragged table (policy %v, colour %v): widths %v\n%s", p, color, ws, buf.String())
+				}
+			}
+		}
+	}
+}
+
+func TestTableNotRaggedWithNFDMountPoint(t *testing.T) {
+	// macOS APFS stores names in NFD, so /Volumes/Café arrives as 14 runes in
+	// 13 cells. Counting runes pads it one cell too few.
+	mounts := append(sample(), mountinfo.Mount{
+		Source: "/dev/disk9", MountPoint: "/Volumes/Cafe\u0301", FSType: "apfs",
+		Total: 100, Used: 50, Free: 50, Local: true,
+	})
+	for _, p := range []textwidth.Policy{textwidth.Narrow, textwidth.Wide} {
+		o := opts()
+		o.Columns = DefaultColumns
+		o.AmbiguousWidth = p
+		var buf strings.Builder
+		if err := Table(&buf, mounts, o); err != nil {
+			t.Fatal(err)
+		}
+		ws := tableWidths(buf.String(), p)
+		for _, w := range ws {
+			if w != ws[0] {
+				t.Fatalf("ragged table with NFD name (policy %v): widths %v\n%s", p, ws, buf.String())
+			}
+		}
+	}
+}
+
+// fullLineWidths measures every line whole, frame included, with only ANSI
+// escapes stripped.
+func fullLineWidths(out string, p textwidth.Policy) []int {
+	m := textwidth.New(p)
+	var ws []int
+	for _, l := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		ws = append(ws, m.StringWidth(stripANSI(l)))
+	}
+	return ws
+}
+
+func renderTable(t *testing.T, o Options) string {
+	t.Helper()
+	mounts := append(sample(),
+		mountinfo.Mount{Source: "/dev/e", MountPoint: "/empty", FSType: "apfs", Total: 100, Used: 0, Free: 100, Local: true},
+		mountinfo.Mount{Source: "/dev/f", MountPoint: "/Volumes/Cafe\u0301", FSType: "apfs", Total: 100, Used: 100, Free: 0, Local: true},
+	)
+	o.Columns = DefaultColumns
+	o.BarStyle = BarSmooth
+	var buf strings.Builder
+	if err := Table(&buf, mounts, o); err != nil {
+		t.Fatal(err)
+	}
+	return buf.String()
+}
+
+func assertSquare(t *testing.T, out string, p textwidth.Policy) {
+	t.Helper()
+	ws := fullLineWidths(out, p)
+	for _, w := range ws {
+		if w != ws[0] {
+			t.Fatalf("ragged table: line widths %v\n%s", ws, out)
+		}
+	}
+}
+
+func TestAsciiFrameIsPureASCII(t *testing.T) {
+	// The ascii frame exists to avoid Ambiguous glyphs; use a bar style that
+	// is itself ASCII so any stray byte is the frame's.
+	o := opts()
+	o.BoxStyle = BoxAscii
+	o.Color = true
+	o.Theme, _ = LookupTheme("catppuccin-mocha")
+	o.BarStyle = BarAscii
+	mounts := sample()
+	o.Columns = DefaultColumns
+	var buf strings.Builder
+	if err := Table(&buf, mounts[:2], o); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < buf.Len(); i++ {
+		if buf.String()[i] > 127 {
+			t.Fatalf("non-ASCII byte in ascii frame output:\n%s", buf.String())
+		}
+	}
+	if !strings.HasPrefix(buf.String(), "+-") {
+		t.Errorf("ascii frame does not start with a + rule:\n%s", buf.String())
+	}
+}
+
+func TestWholeTableSquareUnderWideWithDefaultFrame(t *testing.T) {
+	// The regression this whole feature exists for: under a wide policy the
+	// default frame is ascii, so every line, rules included, has equal width.
+	o := opts()
+	o.AmbiguousWidth = textwidth.Wide
+	out := renderTable(t, o)
+	if strings.Contains(out, "│") {
+		t.Errorf("wide policy defaulted to the unicode frame:\n%s", out)
+	}
+	assertSquare(t, out, textwidth.Wide)
+}
+
+func TestWholeTableSquareUnderNarrowWithUnicodeFrame(t *testing.T) {
+	o := opts()
+	o.AmbiguousWidth = textwidth.Narrow
+	out := renderTable(t, o)
+	if !strings.Contains(out, "┌") {
+		t.Errorf("narrow policy did not default to the unicode frame:\n%s", out)
+	}
+	assertSquare(t, out, textwidth.Narrow)
+}
+
+func TestExplicitUnicodeFrameBeatsWidePolicy(t *testing.T) {
+	// An explicit choice must win over the policy-derived default.
+	o := opts()
+	o.AmbiguousWidth = textwidth.Wide
+	o.BoxStyle = BoxUnicode
+	if out := renderTable(t, o); !strings.Contains(out, "┌") {
+		t.Errorf("explicit unicode frame ignored under wide:\n%s", out)
+	}
+}
+
+func TestParseBoxStyle(t *testing.T) {
+	for _, n := range []string{"", "unicode", " ASCII "} {
+		if _, err := ParseBoxStyle(n); err != nil {
+			t.Errorf("ParseBoxStyle(%q): %v", n, err)
+		}
+	}
+	if _, err := ParseBoxStyle("double"); err == nil {
+		t.Error("unknown box style accepted")
 	}
 }

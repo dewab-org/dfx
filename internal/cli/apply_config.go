@@ -45,6 +45,12 @@ func applyConfig(f *flags, fs *pflag.FlagSet, cfg config.Config) {
 	if d.BarWidth != nil && !set("bar-width") {
 		f.barWidth = *d.BarWidth
 	}
+	if d.AmbiguousWidth != nil && !set("ambiguous-width") {
+		f.ambiguousWidth = *d.AmbiguousWidth
+	}
+	if d.BoxStyle != nil && !set("box-style") {
+		f.boxStyle = *d.BoxStyle
+	}
 	// Collapsing is an output shape rather than a filter, so a config default
 	// for it applies only where the built-in default would: human output.
 	// Without this guard, `collapse = true` in config would make --json

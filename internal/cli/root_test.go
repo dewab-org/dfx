@@ -299,3 +299,55 @@ func TestNoColorEnvironmentIsHonoured(t *testing.T) {
 		t.Error("NO_COLOR set but colour enabled")
 	}
 }
+
+// TestFrameAndColorAreIndependent guards a bug where the renderer was chosen
+// from the color decision, so --color never silently dropped the box frame as
+// well as the escapes, and --color always lost its color whenever stdout was
+// not a terminal. The two are separate concerns and must stay that way.
+func TestFrameAndColorAreIndependent(t *testing.T) {
+	const esc = "\x1b["
+
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		wantFrame  bool
+		wantEscape bool
+	}{
+		{"color never keeps the frame", []string{"--color", "never"}, true, false},
+		{"color always into a buffer keeps both", []string{"--color", "always"}, true, true},
+		{"plain drops the frame", []string{"--plain", "--color", "never"}, false, false},
+		{"plain drops the frame even with color", []string{"--plain", "--color", "always"}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, _, err := execute(t, tc.args...)
+			if err != nil {
+				t.Fatalf("dfx %v: %v", tc.args, err)
+			}
+			if got := strings.Contains(out, "┌"); got != tc.wantFrame {
+				t.Errorf("frame present = %v, want %v\n%s", got, tc.wantFrame, out)
+			}
+			if got := strings.Contains(out, esc); got != tc.wantEscape {
+				t.Errorf("escapes present = %v, want %v\n%q", got, tc.wantEscape, out)
+			}
+		})
+	}
+}
+
+// TestBoxStyleIsReachableWithoutColor is the practical consequence of the bug
+// above: someone who wants an ASCII frame most likely wants it because their
+// terminal mangles the Unicode one, and they should not have to turn color on
+// to get it.
+func TestBoxStyleIsReachableWithoutColor(t *testing.T) {
+	out, _, err := execute(t, "--box-style", "ascii", "--bar-style", "ascii", "--color", "never")
+	if err != nil {
+		t.Fatalf("dfx --box-style ascii: %v", err)
+	}
+	if !strings.Contains(out, "+--") || !strings.Contains(out, "| ") {
+		t.Errorf("ascii frame missing:\n%s", out)
+	}
+	for _, r := range out {
+		if r > 127 {
+			t.Fatalf("ascii frame with ascii bar emitted %q (U+%04X):\n%s", r, r, out)
+		}
+	}
+}
