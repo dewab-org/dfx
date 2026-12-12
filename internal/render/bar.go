@@ -75,12 +75,19 @@ func ParseBarStyle(name string) (BarStyle, error) {
 
 // KnownBarStyles lists the style names for help and error messages.
 func KnownBarStyles() string {
+	return strings.Join(BarStyleNames(), ", ")
+}
+
+// BarStyleNames lists the bar styles, sorted. Shell completion and the error
+// messages are generated from this one list, so a new style cannot appear in
+// one and be missing from the other.
+func BarStyleNames() []string {
 	names := make([]string, 0, len(barStyles))
 	for s := range barStyles {
 		names = append(names, string(s))
 	}
 	sort.Strings(names)
-	return strings.Join(names, ", ")
+	return names
 }
 
 // Bar renders a usage graph of the given width for a fraction in [0,1].

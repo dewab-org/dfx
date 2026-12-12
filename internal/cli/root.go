@@ -158,6 +158,12 @@ rules would hide.`),
 
 	showVersion := fs.BoolP("version", "v", false, "print version and exit")
 
+	// Ignored on purpose: the only way this fails is a flag name that does
+	// not exist, which TestEveryEnumeratedFlagCompletes catches at test time.
+	// Refusing to run dfx over a completion wiring mistake would be worse
+	// than completing nothing.
+	_ = registerCompletions(cmd)
+
 	cmd.RunE = func(c *cobra.Command, args []string) error {
 		if *showVersion {
 			_, err := fmt.Fprintf(stdout, "dfx %s\n", version)

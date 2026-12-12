@@ -146,12 +146,18 @@ func LookupTheme(name string) (Theme, error) {
 
 // KnownThemes lists the shipped palettes for help and error messages.
 func KnownThemes() string {
+	return strings.Join(ThemeNames(), ", ")
+}
+
+// ThemeNames lists the built-in themes, sorted. Themes defined in the config
+// file are not here; completion adds those from the loaded config.
+func ThemeNames() []string {
 	names := make([]string, 0, len(themes))
 	for n := range themes {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	return strings.Join(names, ", ")
+	return names
 }
 
 // Registry resolves theme names, consulting user-defined themes before the

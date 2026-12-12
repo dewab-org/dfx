@@ -29,6 +29,13 @@ const (
 )
 
 // ParsePolicy resolves a policy name. The empty string means Auto.
+// PolicyNames lists the ambiguous-width policies, in the order they are
+// documented rather than sorted: auto is the default and the other two are
+// the overrides.
+func PolicyNames() []string {
+	return []string{"auto", "narrow", "wide"}
+}
+
 func ParsePolicy(s string) (Policy, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "", "auto":

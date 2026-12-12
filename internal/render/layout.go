@@ -58,12 +58,17 @@ func ParseLayout(name string) (Layout, error) {
 
 // KnownLayouts lists the layout names, for help text and error messages.
 func KnownLayouts() string {
+	return strings.Join(LayoutNames(), ", ")
+}
+
+// LayoutNames lists the layouts, sorted.
+func LayoutNames() []string {
 	names := make([]string, 0, len(layoutNames))
 	for l := range layoutNames {
 		names = append(names, string(l))
 	}
 	sort.Strings(names)
-	return strings.Join(names, ", ")
+	return names
 }
 
 // layout returns the configured layout, falling back to the default so a

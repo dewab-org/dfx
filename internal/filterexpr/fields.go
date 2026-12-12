@@ -100,11 +100,17 @@ func lookupField(name string) *fieldDef {
 }
 
 func fieldNames() string {
+	return strings.Join(FieldNames(), ", ")
+}
+
+// FieldNames lists every filter field, in declaration order, for shell
+// completion and for the parser's "unknown field" message.
+func FieldNames() []string {
 	names := make([]string, len(fieldList))
 	for i, f := range fieldList {
 		names[i] = f.name
 	}
-	return strings.Join(names, ", ")
+	return names
 }
 
 func opNames(ops []op) string {

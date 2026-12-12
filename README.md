@@ -300,6 +300,24 @@ dfx completion zsh > "${fpath[1]}/_dfx"
 
 `dfx completion bash` and `dfx completion fish` are also available.
 
+Flag values complete too, not just flag names:
+
+```text
+dfx --layout <TAB>      airy  box  compact  group
+dfx --theme <TAB>       ansi  catppuccin-latte  catppuccin-mocha  none
+dfx -T <TAB>            apfs  autofs  devfs  hfs  smbfs
+dfx -o size,<TAB>       size,source  size,type  size,used  ...
+dfx -f <TAB>            avail  container  local  mount  use  ...
+```
+
+`--theme` includes any theme defined in your config file. `-T` offers the
+filesystem types actually mounted on this machine rather than every type that
+exists, and offers the `no` exclusion forms once the word starts with an `n`.
+`-o` and `-f` complete one element at a time, keeping what you have typed.
+
+The completion scripts query the binary, so these stay current when dfx is
+upgraded -- there is no need to regenerate a script you have already installed.
+
 ### Configuration
 
 ```sh

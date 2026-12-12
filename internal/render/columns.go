@@ -171,6 +171,14 @@ func containsColumn(cols []Column, want Column) bool {
 //
 // Each may be prefixed with + or - in a --columns specification.
 func KnownColumns() string {
+	return strings.Join(ColumnNames(), ", ")
+}
+
+// ColumnNames lists every column name. The order is deliberate and not
+// sorted: it runs device, type, the size figures, the graph, the inode
+// figures, then mount and flags, which is the order they are documented in
+// and the order a default row reads in.
+func ColumnNames() []string {
 	all := []Column{
 		ColSource, ColType, ColSize, ColUsed, ColAvail, ColCapacity, ColBar,
 		ColInodes, ColIUsed, ColIFree, ColICap, ColMount, ColFlags,
@@ -179,7 +187,7 @@ func KnownColumns() string {
 	for i, c := range all {
 		names[i] = string(c)
 	}
-	return strings.Join(names, ", ")
+	return names
 }
 
 // Header returns the heading for a column. The POSIX heading for the size

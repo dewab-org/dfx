@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 
 	"github.com/dewab-org/dfx/internal/mountinfo"
@@ -82,6 +83,21 @@ var boxStyles = map[BoxStyle]boxGlyphs{
 		ml: "+", mm: "+", mr: "+",
 		bl: "+", bm: "+", br: "+",
 	},
+}
+
+// KnownBoxStyles lists the frame styles for an error message.
+func KnownBoxStyles() string {
+	return strings.Join(BoxStyleNames(), ", ")
+}
+
+// BoxStyleNames lists the frame styles, sorted.
+func BoxStyleNames() []string {
+	names := make([]string, 0, len(boxStyles))
+	for b := range boxStyles {
+		names = append(names, string(b))
+	}
+	sort.Strings(names)
+	return names
 }
 
 // ParseBoxStyle resolves a frame style name. The empty string means "not
