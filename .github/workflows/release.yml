@@ -45,9 +45,15 @@ jobs:
           fi
           git clone --depth 1 "https://github.com/${TAP}.git" "${RUNNER_TEMP}/tapcheck"
           cd "${RUNNER_TEMP}/tapcheck"
+          # The tap's default branch, whatever it is called. Hardcoding main
+          # pushed a brand new branch to a tap whose default is master, and
+          # the dry-run passed because creating a branch is also a write, so
+          # it validated a target nothing reads.
+          branch=$(git symbolic-ref --short HEAD)
+          echo "tap default branch: ${branch}"
           git remote set-url origin \
             "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${TAP}.git"
-          if ! git push --dry-run origin HEAD:main 2>"${RUNNER_TEMP}/pusherr"; then
+          if ! git push --dry-run origin "HEAD:${branch}" 2>"${RUNNER_TEMP}/pusherr"; then
             # The token must never reach the log, and git echoes the remote
             # URL on failure, so report git's reason without its output.
             echo "::error::HOMEBREW_TAP_TOKEN cannot push to ${TAP}. It may be" \
@@ -117,6 +123,7 @@ jobs:
           # does, which keeps the token out of the clone's stored remote.
           git clone --depth 1 "https://github.com/${TAP}.git" "${RUNNER_TEMP}/tap"
           cd "${RUNNER_TEMP}/tap"
+          branch=$(git symbolic-ref --short HEAD)
           mkdir -p Formula
           cp "${RUNNER_TEMP}/dfx.rb" Formula/dfx.rb
           git add Formula/dfx.rb
@@ -130,4 +137,4 @@ jobs:
           git commit -m "dfx ${GITHUB_REF_NAME}"
           git remote set-url origin \
             "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${TAP}.git"
-          git push origin HEAD:main
+          git push origin "HEAD:${branch}"
