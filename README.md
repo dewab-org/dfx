@@ -31,6 +31,8 @@ right by asking `getattrlist` for `ATTR_VOL_SPACEUSED`; dfx does the same.
 
 **Neither has a config file.** `duf` has `-theme dark|light|ansi` and nothing
 else; `dysk`'s palette is hardcoded and its documented config URL is a 404.
+dfx has a TOML config with themeable semantic roles, a configurable usage
+graph, and defaults for every flag.
 
 See [DESIGN.md](DESIGN.md) for the measurements and the reasoning.
 
@@ -40,24 +42,25 @@ On macOS, by default, dfx lists real filesystems and reports an APFS container
 as a single row carrying the container's real usage:
 
 ```text
-Filesystem                           Size   Used  Avail  Capacity  Mounted on
-/dev/disk3                          460Gi  423Gi   37Gi       92%  /
-//user@nas.example.org/sunna         11Ti  790Gi  9.8Ti        7%  /Users/me/.mnt/backups
-/dev/disk7                          1.8Ti  1.4Ti  464Gi       75%  /Volumes/2tb_T5
-/dev/disk8s2                        3.6Ti  2.8Ti  817Gi       78%  /Volumes/4tb_blue
-/dev/disk10                         3.6Ti  3.5Ti  116Gi       97%  /Volumes/Time Machine
-//user@nas.example.org/cdimages      10Ti  534Gi  9.8Ti        5%  /Volumes/cdimages
+Filesystem                          Type    Size   Used  Avail  Capacity              Mounted on
+/dev/disk3                          apfs   460Gi  427Gi   33Gi       93%  █████████▎  /
+//user@nas.example.org/sunna        smbfs   11Ti  790Gi  9.8Ti        7%  ▊░░░░░░░░░  /Users/me/.mnt/backups
+/dev/disk7                          apfs   1.8Ti  1.4Ti  464Gi       75%  ███████▌░░  /Volumes/2tb_T5
+/dev/disk8s2                        hfs    3.6Ti  2.8Ti  817Gi       78%  ███████▊░░  /Volumes/4tb_blue
+/dev/disk10                         apfs   3.6Ti  3.5Ti  115Gi       97%  █████████▋  /Volumes/Time Machine
+//user@nas.example.org/cdimages     smbfs   10Ti  534Gi  9.8Ti        5%  ▌░░░░░░░░░  /Volumes/cdimages
 ```
 
 That is six rows from seventeen mounts, with no mount-point patterns
-configured.
+configured. In a terminal the capacity figure and the graph are coloured by
+how full the filesystem is.
 
 ## Status
 
-v0.1 in progress. Mount enumeration, the visibility rules, container
-collapsing, snapshot filtering, units, and plain/ANSI/POSIX/JSON output are
-implemented and tested. The config file and theming land in v0.2; the filter
-expression language in v0.3.
+v0.2 in progress. Mount enumeration, the visibility rules, container
+collapsing, snapshot filtering, units, plain/ANSI/POSIX/JSON output, the config
+file, theming, the usage graph and column modifiers are implemented and tested.
+The filter expression language lands in v0.3.
 
 ## Usage
 
@@ -69,11 +72,78 @@ dfx -a                   # everything, with APFS volumes split out
 dfx --no-collapse        # per-volume figures, noise still hidden
 dfx --only-snapshots     # just APFS/ZFS snapshots
 dfx -T noapfs            # exclude a filesystem type
-dfx -Y -i                # add type and inode columns
-dfx -o size,use,mount    # choose columns
+dfx -i                   # add inode columns
+dfx --no-bar             # hide the usage graph
+dfx --bar-style dots     # smooth, blocks, dots or ascii
+dfx --theme catppuccin-mocha
 dfx --json               # machine-readable
 dfx -P                   # POSIX output for parsers
 ```
+
+### Columns
+
+```sh
+dfx -o size,use,mount    # an explicit set, replacing the defaults
+dfx -o +flags            # the defaults plus a column
+dfx -o -mount,-size      # the defaults without some columns
+dfx -o -mount,+flags     # both at once
+```
+
+Available: `source`, `type`, `size`, `used`, `avail`, `use`, `bar`, `inodes`,
+`iused`, `ifree`, `iuse`, `mount`, `flags`.
+
+Mixing a bare name with a modifier is rejected, because `size,+flags` could
+mean either "exactly these two" or "the defaults plus two".
+
+### Configuration
+
+```sh
+dfx config path          # where dfx looks
+dfx config show          # what it loaded
+dfx config init          # write a commented starter file
+```
+
+Read from `$DFX_CONFIG`, else `$XDG_CONFIG_HOME/dfx/config.toml`, else
+`~/.config/dfx/config.toml`. Every setting is a default that a flag overrides.
+
+```toml
+[defaults]
+theme     = "catppuccin-mocha"
+bar_style = "smooth"
+bar_width = 12
+columns   = ["source", "type", "size", "used", "avail", "use", "bar", "mount"]
+
+[filters]
+fstypes   = ["noautofs"]
+snapshots = "hide"
+
+[theme.mine]
+header  = "bold #cba6f7"
+dim     = "#6c7086"
+track   = "#45475a"
+low     = "#a6e3a1"
+mid     = "#f9e2af"
+high    = "#f38ba8"
+mid_at  = 0.75
+high_at = 0.90
+```
+
+Colours accept `#rrggbb`, `#rgb`, a terminal colour name with an optional
+`bright-` prefix, a 256-colour index, or `default` — each optionally prefixed
+with `bold`, `dim`, `italic`, `underline` or `reverse`. A theme named like a
+shipped one shadows it, so `ansi` can be rethemed without renaming it.
+
+Two things to know about config and scripts:
+
+- **`-P` ignores the config file entirely.** It exists so other programs can
+  parse dfx, and output meant for a parser must not depend on anyone's
+  configuration.
+- `--json` does honour config, since its promise is a stable schema while the
+  row set is your query. Use `--no-config` when a script wants neither.
+
+An unknown config key warns and dfx runs anyway, so a config written for a
+newer dfx will not brick an older binary. A malformed file or an invalid value
+is fatal.
 
 ### Aliasing to `df`
 

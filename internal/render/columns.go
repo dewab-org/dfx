@@ -21,6 +21,7 @@ const (
 	ColUsed     Column = "used"
 	ColAvail    Column = "avail"
 	ColCapacity Column = "use"
+	ColBar      Column = "bar"
 	ColInodes   Column = "inodes"
 	ColIUsed    Column = "iused"
 	ColIFree    Column = "ifree"
@@ -29,12 +30,14 @@ const (
 	ColFlags    Column = "flags"
 )
 
-// DefaultColumns is the layout for ordinary output: what is mounted, how big
-// it is, how full, and where. Inode columns are omitted because APFS and
-// network filesystems mostly report nonsense for them and they push the
-// useful columns off narrow terminals; -i adds them back.
+// DefaultColumns is the layout for ordinary output: what is mounted, what kind
+// of filesystem it is, how big, how full, and where.
+//
+// Inode columns are omitted because APFS and network filesystems mostly report
+// nonsense for them and they push the useful columns off narrow terminals; -i
+// adds them back.
 var DefaultColumns = []Column{
-	ColSource, ColSize, ColUsed, ColAvail, ColCapacity, ColMount,
+	ColSource, ColType, ColSize, ColUsed, ColAvail, ColCapacity, ColBar, ColMount,
 }
 
 // InodeColumns are appended by -i.
@@ -48,35 +51,115 @@ var POSIXColumns = []Column{
 
 var columnNames = map[Column]bool{
 	ColSource: true, ColType: true, ColSize: true, ColUsed: true,
-	ColAvail: true, ColCapacity: true, ColInodes: true, ColIUsed: true,
-	ColIFree: true, ColICap: true, ColMount: true, ColFlags: true,
+	ColAvail: true, ColCapacity: true, ColBar: true, ColInodes: true,
+	ColIUsed: true, ColIFree: true, ColICap: true, ColMount: true,
+	ColFlags: true,
 }
 
-// ParseColumns resolves a comma-separated column list.
-func ParseColumns(spec string) ([]Column, error) {
+// ParseColumns resolves a comma-separated column specification against a base
+// set.
+//
+// Three forms are accepted:
+//
+//	size,use,mount     an explicit set, replacing the base entirely
+//	+flags,+type       the base plus these, appended in order
+//	-mount,-use        the base without these
+//
+// The two modification forms may be combined (`-mount,+flags`), but mixing a
+// bare name with a modifier is rejected: "size,+flags" could reasonably mean
+// either "exactly these two" or "the base plus two", and guessing wrong would
+// silently produce the wrong table.
+//
+// Removing a column the base does not contain is not an error, since the name
+// itself is still validated; that keeps `-inodes` harmless in a config shared
+// between machines.
+func ParseColumns(spec string, base []Column) ([]Column, error) {
 	parts := strings.Split(spec, ",")
-	cols := make([]Column, 0, len(parts))
+
+	var (
+		explicit []Column
+		add      []Column
+		remove   = map[Column]bool{}
+		modified bool
+	)
+
 	for _, p := range parts {
-		name := Column(strings.ToLower(strings.TrimSpace(p)))
-		if name == "" {
+		tok := strings.ToLower(strings.TrimSpace(p))
+		if tok == "" {
 			continue
 		}
+
+		op := byte(0)
+		if tok[0] == '+' || tok[0] == '-' {
+			op = tok[0]
+			tok = strings.TrimSpace(tok[1:])
+			if tok == "" {
+				return nil, fmt.Errorf("column modifier %q names no column", string(op))
+			}
+		}
+
+		name := Column(tok)
 		if !columnNames[name] {
 			return nil, fmt.Errorf("unknown column %q (known: %s)", name, KnownColumns())
 		}
-		cols = append(cols, name)
+
+		switch op {
+		case '+':
+			modified = true
+			add = append(add, name)
+		case '-':
+			modified = true
+			remove[name] = true
+		default:
+			explicit = append(explicit, name)
+		}
 	}
+
+	if modified && len(explicit) > 0 {
+		return nil, fmt.Errorf(
+			"cannot mix plain column names with + or - in %q: "+
+				"either list the columns you want, or modify the defaults with + and -", spec)
+	}
+
+	var cols []Column
+	if modified {
+		cols = make([]Column, 0, len(base)+len(add))
+		for _, c := range base {
+			if !remove[c] {
+				cols = append(cols, c)
+			}
+		}
+		for _, c := range add {
+			if !containsColumn(cols, c) {
+				cols = append(cols, c)
+			}
+		}
+	} else {
+		cols = explicit
+	}
+
 	if len(cols) == 0 {
-		return nil, fmt.Errorf("no columns selected")
+		return nil, fmt.Errorf("no columns selected by %q", spec)
 	}
 	return cols, nil
 }
 
+func containsColumn(cols []Column, want Column) bool {
+	for _, c := range cols {
+		if c == want {
+			return true
+		}
+	}
+	return false
+}
+
 // KnownColumns lists the column names for help and error messages, in display
 // order rather than map order so the output is stable.
+//
+// Each may be prefixed with + or - in a --columns specification.
 func KnownColumns() string {
 	all := []Column{
-		ColSource, ColType, ColSize, ColUsed, ColAvail, ColCapacity,
+		ColSource, ColType, ColSize, ColUsed, ColAvail, ColCapacity, ColBar,
 		ColInodes, ColIUsed, ColIFree, ColICap, ColMount, ColFlags,
 	}
 	names := make([]string, len(all))
@@ -110,6 +193,10 @@ func Header(c Column, f units.Formatter, posix bool) string {
 		return "Avail"
 	case ColCapacity:
 		return "Capacity"
+	case ColBar:
+		// The bar needs no heading; one would only be noise above a graph,
+		// and the adjacent Capacity column already names the quantity.
+		return ""
 	case ColInodes:
 		return "Inodes"
 	case ColIUsed:
@@ -127,7 +214,14 @@ func Header(c Column, f units.Formatter, posix bool) string {
 }
 
 // Cell renders one column of one mount.
+//
+// The bar is rendered uncoloured here; Table paints it via barCell, which
+// colours the filled and unfilled portions separately.
 func Cell(m mountinfo.Mount, c Column, f units.Formatter) string {
+	return cell(m, c, f, DefaultBarStyle, DefaultBarWidth)
+}
+
+func cell(m mountinfo.Mount, c Column, f units.Formatter, style BarStyle, barWidth int) string {
 	switch c {
 	case ColSource:
 		return m.Source
@@ -141,6 +235,8 @@ func Cell(m mountinfo.Mount, c Column, f units.Formatter) string {
 		return f.Format(m.Free)
 	case ColCapacity:
 		return units.Percent(m.Capacity(), m.Used+m.Free > 0)
+	case ColBar:
+		return Bar(m.Capacity(), style, barWidth)
 	case ColInodes:
 		return units.Count(m.InodesTotal, m.HasInodes())
 	case ColIUsed:
@@ -189,5 +285,6 @@ func RightAligned(c Column) bool {
 		ColInodes, ColIUsed, ColIFree, ColICap:
 		return true
 	}
+	// The bar is fixed width, so alignment never applies to it.
 	return false
 }

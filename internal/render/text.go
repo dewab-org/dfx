@@ -22,6 +22,29 @@ type Options struct {
 	Theme Theme
 	// Total appends a grand-total row.
 	Total bool
+
+	// BarStyle and BarWidth configure the usage graph. A BarWidth of zero
+	// uses DefaultBarWidth; a negative one omits the bar's content, which is
+	// what --no-bar does by dropping the column instead.
+	BarStyle BarStyle
+	BarWidth int
+}
+
+// barStyle returns the configured style, falling back to the default so a
+// zero-value Options still renders.
+func (o Options) barStyle() BarStyle {
+	if o.BarStyle == "" {
+		return DefaultBarStyle
+	}
+	return o.BarStyle
+}
+
+// barWidth returns the configured width, falling back to the default.
+func (o Options) barWidth() int {
+	if o.BarWidth == 0 {
+		return DefaultBarWidth
+	}
+	return o.BarWidth
 }
 
 // Table writes a boxed, optionally coloured table. This is the default
@@ -54,6 +77,13 @@ func Table(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
 	for _, r := range rows {
 		cells := make([]string, len(opts.Columns))
 		for i, c := range opts.Columns {
+			if c == ColBar {
+				// Rendered and coloured in one step, because the filled and
+				// unfilled halves take different colours.
+				cells[i] = barCell(r.mount.Capacity(), r.mount.Used+r.mount.Free > 0,
+					opts.barStyle(), opts.barWidth(), opts.Color, opts.Theme)
+				continue
+			}
 			text := pad(r.cells[i], widths[i], RightAligned(c))
 			if opts.Color {
 				text = opts.Theme.Cell(c, r.mount, text)
@@ -205,7 +235,7 @@ func buildRowsWith(mounts []mountinfo.Mount, cols []Column, opts Options) []row 
 	for _, m := range mounts {
 		cells := make([]string, len(cols))
 		for i, c := range cols {
-			cells[i] = Cell(m, c, opts.Formatter)
+			cells[i] = cell(m, c, opts.Formatter, opts.barStyle(), opts.barWidth())
 		}
 		rows = append(rows, row{cells: cells, mount: m})
 	}
@@ -234,7 +264,7 @@ func totalRow(mounts []mountinfo.Mount, cols []Column, opts Options) row {
 		case ColInodes, ColIUsed, ColIFree, ColICap, ColFlags:
 			cells[i] = "-"
 		default:
-			cells[i] = Cell(sum, c, opts.Formatter)
+			cells[i] = cell(sum, c, opts.Formatter, opts.barStyle(), opts.barWidth())
 		}
 	}
 	return row{cells: cells, mount: sum}

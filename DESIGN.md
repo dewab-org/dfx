@@ -284,8 +284,8 @@ a filesystem already listed. There is no container indirection to collapse.
   container collapsing, `--all`, snapshot filtering, column selection, SI/IEC
   units, and plain + ANSI + POSIX + JSON output. This fixes both the filtering
   duf got wrong and the arithmetic duf and dysk got wrong.
-- **v0.2** — config file and theming. Neither `duf` nor `dysk` has a config
-  file at all.
+- **v0.2** — config file, theming, the usage graph, and column modifiers.
+  Neither `duf` nor `dysk` has a config file at all.
 - **v0.3** — filter expression language.
 - **Tabled** — disk technology detection. See below.
 
@@ -347,9 +347,75 @@ The default is **16-color ANSI**, so dfx inherits whatever the terminal is
 already themed as. Shipping Catppuccin Mocha as the default would be wrong on
 every machine but the author's.
 
-Config addresses semantic roles rather than individual cells — header, bar
-low/mid/high thresholds, dim, type, error — and each role accepts either a
-named palette color or a hex/256-color literal.
+Config addresses semantic roles rather than individual cells, so a palette can
+be swapped without touching the renderer and a config file has stable names to
+bind to:
+
+| role | paints |
+| --- | --- |
+| `header` | column headings |
+| `dim` | type and flags cells, read-only and snapshot sources, unknown values |
+| `track` | the unfilled part of the usage graph |
+| `low` / `mid` / `high` | the capacity figure and the filled part of the graph |
+| `mid_at` / `high_at` | the thresholds between those three, as fractions |
+
+Each color role accepts `#rrggbb`, `#rgb`, one of the sixteen terminal color
+names with an optional `bright-` prefix, a 256-color index, or `default`, each
+optionally prefixed with `bold`, `dim`, `italic`, `underline`, `blink`,
+`reverse` or `strike`.
+
+Named colors are deliberately the terminal's own palette rather than fixed RGB,
+so a theme written in them follows the terminal. A theme name defined in config
+shadows a shipped one, so `ansi` can be rethemed without renaming it everywhere.
+
+## The usage graph
+
+The default view carries a graph of capacity alongside the percentage, because
+the shape of a row is readable at a glance in a way a number is not.
+
+- Styles: `smooth` (the default), `blocks`, `dots`, `ascii`. `smooth` uses
+  partial eighth-width blocks, which matters because a ten-cell bar of whole
+  blocks cannot tell 91% from 94%. `ascii` exists for terminals and fonts that
+  mangle the rest.
+- Width is configurable, default 10 cells, capped at 100. A bar is a
+  glance-value graph, not a chart.
+- Every glyph used is single-width, and a bar is always exactly its configured
+  width whatever the fraction, so it cannot make the table ragged. There is a
+  test asserting this across every style, width and fraction.
+- The filled and unfilled portions are colored separately — capacity color and
+  `track` — so an empty bar reads as background rather than as data.
+- Disableable with `--no-bar`, or `bar = false` in config, or by dropping the
+  `bar` column.
+- Omitted from `-P` and absent from `--json`, both of which carry the capacity
+  as a number instead.
+
+Where a bar without partial glyphs has to round, it rounds to the nearest cell
+rather than truncating: truncating would make 99% of a ten-cell bar read as
+90%, which is the one thing a usage graph must not do.
+
+## Column selection
+
+`--columns` takes three forms:
+
+```sh
+dfx -o size,use,mount     # an explicit set, replacing the defaults
+dfx -o +flags             # the defaults plus a column
+dfx -o -mount,-size       # the defaults without some columns
+dfx -o -mount,+flags      # both at once
+```
+
+Mixing a bare name with a modifier is an error. `size,+flags` could reasonably
+mean "exactly these two" or "the defaults plus two", and guessing wrong would
+silently produce the wrong table.
+
+`--no-bar`, `-Y` and `-i` are sugar over the default set and are applied before
+a modifier spec is resolved, so `dfx -i -o -mount` means "the usual columns,
+plus inodes, without the mount point". An explicit list replaces everything,
+sugar flags included: explicit means explicit.
+
+Removing a column the set does not contain is not an error, since the name
+itself is still validated. That keeps a config shared between machines from
+failing on a column one of them does not show.
 
 ## No TUI
 
@@ -359,12 +425,66 @@ do it better than a side quest would.
 This also rules out `--watch`, which is the same mistake in smaller clothing:
 `watch dfx` already exists.
 
+## Configuration
+
+`$DFX_CONFIG`, else `$XDG_CONFIG_HOME/dfx/config.toml`, else
+`~/.config/dfx/config.toml`. XDG is honoured on macOS too: anyone keeping
+dotfiles across macOS and Linux wants one path, and `~/.config` is what they
+have.
+
+`dfx config path` prints where it looks, `dfx config show` prints what it
+loaded, and `dfx config init` writes a commented starter file. These are the
+only subcommands, and they are the `dfx config` verb this document anticipated.
+
+### Precedence
+
+Flags > config file > built-in defaults.
+
+Implemented by asking pflag which flags were actually `Changed`, not by
+comparing against zero values. That distinction is load-bearing: `--inodes=false`
+against `inodes = true` in config has a value identical to the flag's own
+default, so nothing but `Changed` can tell it was set. Every config field is a
+pointer or a slice for the same reason — `collapse = false` has to be
+distinguishable from a config that says nothing about collapsing.
+
+### `-P` ignores the config file entirely
+
+`-P` exists so other programs can parse dfx. A `-P` whose column set, units,
+row set or total row depended on the invoking user's config file would not be
+an escape hatch at all. It already ignores `--columns` and never collapses
+containers; this is the same promise extended to configuration.
+
+`--json` does honour config, because its promise is a stable *schema* while the
+row set is the user's query. `--no-config` is the documented opt-out for
+scripts that want neither.
+
+One consequence worth stating: a config default for `collapse` applies only
+where the built-in default would, which is human output. Without that guard,
+`collapse = true` in config would make `--json` collapse and contradict the
+rule that only an explicit `--collapse` does.
+
+### Unknown keys warn; bad values fail
+
+An unknown key produces a warning on stderr and dfx runs anyway, so a config
+written for a newer dfx does not brick an older binary. A typo still gets
+reported rather than silently doing nothing.
+
+A *malformed* file, or a key with an invalid value — a bad enum, an
+unparseable colour, a threshold outside 0 to 1, `local` and `remote` both true
+— is fatal. Silently ignoring a broken config is worse than refusing to start.
+
+The starter file written by `dfx config init` has every setting commented out,
+so it changes nothing just by existing. A test uncomments it and asserts it
+parses with no unknown keys, which is what catches a config key being renamed
+in code but not in the starter file.
+
 ## Resolved open questions
 
 1. ~~CLI library~~ — Cobra.
 2. ~~`--all` semantics~~ — default filters off, explicit filters still applied;
    also splits APFS containers.
 3. ~~Theme format~~ — both; named palettes in-tree, arbitrary color in config,
-   16-color ANSI as the default.
+   16-color ANSI as the default. Roles are `header`, `dim`, `track` and
+   `low`/`mid`/`high`.
 4. ~~TUI~~ — no, and no `--watch` either.
 5. ~~License~~ — MIT.

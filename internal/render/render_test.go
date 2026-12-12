@@ -237,8 +237,8 @@ func TestTotalRowSumsAndRecomputes(t *testing.T) {
 	}
 }
 
-func TestParseColumns(t *testing.T) {
-	got, err := ParseColumns("size, use ,mount")
+func TestParseColumnsExplicit(t *testing.T) {
+	got, err := ParseColumns("size, use ,mount", DefaultColumns)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,13 +252,13 @@ func TestParseColumns(t *testing.T) {
 		}
 	}
 
-	if _, err := ParseColumns("SIZE"); err != nil {
+	if _, err := ParseColumns("SIZE", DefaultColumns); err != nil {
 		t.Errorf("column names should be case-insensitive: %v", err)
 	}
-	if _, err := ParseColumns("nope"); err == nil {
+	if _, err := ParseColumns("nope", DefaultColumns); err == nil {
 		t.Error("unknown column accepted")
 	}
-	if _, err := ParseColumns(",,"); err == nil {
+	if _, err := ParseColumns(",,", DefaultColumns); err == nil {
 		t.Error("empty column list accepted")
 	}
 }
@@ -359,4 +359,109 @@ func stripANSI(s string) string {
 		b.WriteByte(s[i])
 	}
 	return b.String()
+}
+
+func TestParseColumnsModifiers(t *testing.T) {
+	base := []Column{ColSource, ColType, ColSize, ColCapacity, ColMount}
+
+	tests := []struct {
+		name string
+		spec string
+		want []Column
+	}{
+		{
+			name: "add appends in order",
+			spec: "+flags",
+			want: []Column{ColSource, ColType, ColSize, ColCapacity, ColMount, ColFlags},
+		},
+		{
+			name: "several adds",
+			spec: "+flags,+bar",
+			want: []Column{ColSource, ColType, ColSize, ColCapacity, ColMount, ColFlags, ColBar},
+		},
+		{
+			name: "remove",
+			spec: "-mount",
+			want: []Column{ColSource, ColType, ColSize, ColCapacity},
+		},
+		{
+			name: "several removes",
+			spec: "-mount,-type",
+			want: []Column{ColSource, ColSize, ColCapacity},
+		},
+		{
+			name: "add and remove together",
+			spec: "-mount,+flags",
+			want: []Column{ColSource, ColType, ColSize, ColCapacity, ColFlags},
+		},
+		{
+			name: "whitespace and case are tolerated",
+			spec: " -MOUNT , + Flags ",
+			want: []Column{ColSource, ColType, ColSize, ColCapacity, ColFlags},
+		},
+		{
+			name: "adding a column already present does not duplicate it",
+			spec: "+type",
+			want: base,
+		},
+		{
+			name: "removing a column not in the base is harmless",
+			spec: "-inodes",
+			want: base,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParseColumns(tt.spec, base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != len(tt.want) {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+			for i := range tt.want {
+				if got[i] != tt.want[i] {
+					t.Fatalf("got %v, want %v", got, tt.want)
+				}
+			}
+		})
+	}
+}
+
+func TestParseColumnsRejectsMixedForms(t *testing.T) {
+	// "size,+flags" could mean "exactly these two" or "the defaults plus
+	// two". Guessing would silently produce the wrong table, so it is an
+	// error with an explanation.
+	_, err := ParseColumns("size,+flags", DefaultColumns)
+	if err == nil {
+		t.Fatal("mixing a bare name with a modifier was accepted")
+	}
+	if !strings.Contains(err.Error(), "cannot mix") {
+		t.Errorf("error does not explain the problem: %v", err)
+	}
+}
+
+func TestParseColumnsModifierErrors(t *testing.T) {
+	for _, spec := range []string{
+		"+",                               // no column named
+		"-",                               // no column named
+		"+nope",                           // unknown column
+		"-nope",                           // unknown column
+		"-source,-type,-size,-use,-mount", // removes everything
+	} {
+		if _, err := ParseColumns(spec, []Column{ColSource, ColType, ColSize, ColCapacity, ColMount}); err == nil {
+			t.Errorf("ParseColumns(%q) was accepted", spec)
+		}
+	}
+}
+
+func TestParseColumnsRemovingEverythingIsAnError(t *testing.T) {
+	_, err := ParseColumns("-source", []Column{ColSource})
+	if err == nil {
+		t.Fatal("removing the only column was accepted")
+	}
+	if !strings.Contains(err.Error(), "no columns") {
+		t.Errorf("error does not say the set is empty: %v", err)
+	}
 }

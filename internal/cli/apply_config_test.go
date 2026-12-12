@@ -1,0 +1,491 @@
+package cli
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/dewab-org/dfx/internal/config"
+	"github.com/dewab-org/dfx/internal/mountinfo"
+)
+
+// withConfig writes a config file and points dfx at it for the test's
+// duration, returning a function that runs dfx with the given args.
+func withConfig(t *testing.T, text string) func(args ...string) (string, string, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(config.EnvConfigPath, path)
+
+	return func(args ...string) (string, string, error) {
+		var out, errBuf bytes.Buffer
+		cmd := NewRootCommand("test", &out, &errBuf)
+		cmd.SetArgs(args)
+		cmd.SetOut(&out)
+		cmd.SetErr(&errBuf)
+		err := cmd.Execute()
+		return out.String(), errBuf.String(), err
+	}
+}
+
+// parsedFlags runs the command far enough to apply the config, then returns
+// the resulting flag state. It stops short of enumerating mounts so the
+// assertions are about precedence rather than about this machine.
+func parsedFlags(t *testing.T, cfgText string, args ...string) flags {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(cfgText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(config.EnvConfigPath, path)
+
+	cmd, f := newRootCommand("test", &bytes.Buffer{}, &bytes.Buffer{})
+	if err := cmd.Flags().Parse(args); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mirror runWithConfig, minus the part that reads the real machine.
+	if f.noConfig || f.posix {
+		return *f
+	}
+	res, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyConfig(f, cmd.Flags(), res.Config)
+	return *f
+}
+
+func TestConfigSuppliesDefaults(t *testing.T) {
+	f := parsedFlags(t, `
+[defaults]
+theme = "catppuccin-mocha"
+units = "si"
+inodes = true
+total = true
+
+[filters]
+local = true
+fstypes = ["noautofs"]
+snapshots = "show"
+`)
+	if f.theme != "catppuccin-mocha" {
+		t.Errorf("theme = %q", f.theme)
+	}
+	if !f.si {
+		t.Error("units = si not applied")
+	}
+	if !f.inodes || !f.total || !f.local || !f.snapshots {
+		t.Errorf("config booleans not applied: %+v", f)
+	}
+	if strings.Join(f.fsTypes, ",") != "noautofs" {
+		t.Errorf("fstypes = %v", f.fsTypes)
+	}
+}
+
+func TestFlagsBeatConfig(t *testing.T) {
+	const cfg = `
+[defaults]
+theme = "catppuccin-mocha"
+units = "si"
+inodes = true
+total = true
+
+[filters]
+local = true
+fstypes = ["noautofs"]
+snapshots = "only"
+`
+	f := parsedFlags(t, cfg,
+		"--theme", "none", "--inodes=false", "--total=false",
+		"--local=false", "--fstype", "apfs", "--snapshots", "-b",
+	)
+	if f.theme != "none" {
+		t.Errorf("theme = %q, want the flag to win", f.theme)
+	}
+	if f.inodes {
+		t.Error("--inodes=false lost to config")
+	}
+	if f.total {
+		t.Error("--total=false lost to config")
+	}
+	if f.local {
+		t.Error("--local=false lost to config")
+	}
+	if strings.Join(f.fsTypes, ",") != "apfs" {
+		t.Errorf("fstypes = %v, want the flag to win", f.fsTypes)
+	}
+	// --snapshots was given, so the config's "only" must not apply.
+	if f.onlySnapshots {
+		t.Error("config snapshots=only overrode an explicit --snapshots")
+	}
+	if !f.snapshots {
+		t.Error("--snapshots not set")
+	}
+	// A unit flag was given, so the config's units must not apply.
+	if f.si {
+		t.Error("config units=si overrode an explicit -b")
+	}
+	if !f.bytes {
+		t.Error("-b not set")
+	}
+}
+
+// TestExplicitFalseBeatsConfigTrue is the case that a zero-value comparison
+// would get wrong: the flag's value equals its default, so only pflag's
+// Changed can tell it was set.
+func TestExplicitFalseBeatsConfigTrue(t *testing.T) {
+	f := parsedFlags(t, "[defaults]\ninodes = true\n", "--inodes=false")
+	if f.inodes {
+		t.Error("--inodes=false did not beat config inodes=true")
+	}
+}
+
+func TestConfigCollapseFalse(t *testing.T) {
+	// A pointer field is what makes this expressible at all.
+	f := parsedFlags(t, "[defaults]\ncollapse = false\n")
+	if !f.noCollapse || f.collapse {
+		t.Errorf("collapse = false not applied: collapse=%v noCollapse=%v", f.collapse, f.noCollapse)
+	}
+
+	opts, err := filterOptions(&f, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.Collapse == nil || *opts.Collapse {
+		t.Errorf("Collapse = %v, want explicitly false", opts.Collapse)
+	}
+}
+
+func TestConfigCollapseDoesNotLeakIntoJSON(t *testing.T) {
+	// Collapsing is an output shape, not a filter. Only an explicit
+	// --collapse flag may turn it on for --json; a config default must not,
+	// or machine-readable output would silently depend on the user's config.
+	f := parsedFlags(t, "[defaults]\ncollapse = true\n", "--json")
+	opts, err := filterOptions(&f, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.Collapse == nil || *opts.Collapse {
+		t.Errorf("Collapse = %v, want false for --json despite config", opts.Collapse)
+	}
+
+	// The explicit flag still wins.
+	f = parsedFlags(t, "[defaults]\ncollapse = true\n", "--json", "--collapse")
+	opts, err = filterOptions(&f, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.Collapse == nil || !*opts.Collapse {
+		t.Error("--collapse --json should still collapse")
+	}
+}
+
+func TestPOSIXIgnoresConfigEntirely(t *testing.T) {
+	// -P exists so other programs can parse dfx. Its output must not depend
+	// on the invoking user's config file in any way.
+	const cfg = `
+[defaults]
+theme = "catppuccin-mocha"
+units = "si"
+columns = ["mount"]
+inodes = true
+total = true
+
+[filters]
+local = true
+snapshots = "only"
+fstypes = ["noapfs"]
+`
+	run := withConfig(t, cfg)
+	out, _, err := run("-P")
+	if err != nil {
+		t.Fatalf("dfx -P: %v", err)
+	}
+
+	// 512-byte blocks, not the config's SI units.
+	if !strings.Contains(out, "512-blocks") {
+		t.Errorf("-P did not use 512-byte blocks:\n%s", out)
+	}
+	// The fixed column set, not the config's single column.
+	header := strings.SplitN(out, "\n", 2)[0]
+	for _, want := range []string{"Filesystem", "Used", "Avail", "Capacity", "Mounted on"} {
+		if !strings.Contains(header, want) {
+			t.Errorf("-P header missing %q: %q", want, header)
+		}
+	}
+	// No colour and no total row.
+	if strings.Contains(out, "\x1b[") {
+		t.Error("-P emitted colour despite config theme")
+	}
+	if strings.Contains(out, "total") {
+		t.Errorf("-P emitted a total row from config:\n%s", out)
+	}
+	// Config said snapshots = only; -P must have ignored that too, and local
+	// filesystems are present on any machine this runs on.
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(lines) < 2 {
+		t.Errorf("-P produced no rows, so config filters leaked in:\n%s", out)
+	}
+}
+
+func TestNoConfigIgnoresTheFile(t *testing.T) {
+	f := parsedFlags(t, "[defaults]\ntheme = \"catppuccin-mocha\"\ninodes = true\n")
+	if !f.inodes {
+		t.Fatal("precondition: config should apply without --no-config")
+	}
+
+	run := withConfig(t, "[defaults]\ntheme = \"nonexistent-theme\"\n")
+	// Without --no-config the bad theme name is fatal, which proves the file
+	// is being read.
+	if _, _, err := run("--color", "never"); err == nil {
+		t.Error("config naming an unknown theme should fail")
+	}
+	// With it, the file is not consulted at all.
+	if _, _, err := run("--no-config", "--color", "never"); err != nil {
+		t.Errorf("--no-config should ignore the file: %v", err)
+	}
+}
+
+func TestConfigDefinedThemeIsUsable(t *testing.T) {
+	run := withConfig(t, `
+[defaults]
+theme = "mine"
+
+[theme.mine]
+header = "bold #cba6f7"
+high = "#f38ba8"
+low = "#a6e3a1"
+mid = "#f9e2af"
+dim = "#6c7086"
+`)
+	out, _, err := run("--color", "always")
+	if err != nil {
+		t.Fatalf("config-defined theme rejected: %v", err)
+	}
+	// The header colour from the config must appear in the output.
+	if !strings.Contains(out, "\x1b[1;38;2;203;166;247m") {
+		t.Errorf("config theme colours not used:\n%q", out)
+	}
+}
+
+func TestConfigThemeCanOverrideShippedName(t *testing.T) {
+	// A config theme named like a built-in must win, so a user can retheme
+	// "ansi" without renaming it everywhere.
+	run := withConfig(t, `
+[theme.ansi]
+header = "#ff0000"
+`)
+	out, _, err := run("--theme", "ansi", "--color", "always")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "\x1b[38;2;255;0;0m") {
+		t.Errorf("config theme did not override the shipped ansi palette:\n%q", out)
+	}
+}
+
+func TestUnknownConfigKeyWarnsOnStderrAndStillRuns(t *testing.T) {
+	run := withConfig(t, "[defaults]\nthmee = \"ansi\"\n")
+	_, errOut, err := run("--color", "never")
+	if err != nil {
+		t.Fatalf("an unknown key should warn, not fail: %v", err)
+	}
+	if !strings.Contains(errOut, "thmee") {
+		t.Errorf("stderr does not mention the unknown key: %q", errOut)
+	}
+}
+
+func TestConfigFiltersDoApplyToJSON(t *testing.T) {
+	// Unlike -P, --json honours config filters: its promise is a stable
+	// schema, while the row set is the user's query. --no-config is the
+	// documented opt-out for scripts.
+	run := withConfig(t, "[filters]\nsnapshots = \"only\"\n")
+	out, _, err := run("--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Whatever this machine has, every returned row must be a snapshot.
+	if strings.Contains(out, `"snapshot": false`) {
+		t.Error("config snapshots=only did not apply to --json")
+	}
+}
+
+func TestSnapshotModeFromConfig(t *testing.T) {
+	tests := []struct {
+		value string
+		want  mountinfo.SnapshotMode
+	}{
+		{"hide", mountinfo.SnapshotsHide},
+		{"show", mountinfo.SnapshotsShow},
+		{"only", mountinfo.SnapshotsOnly},
+	}
+	for _, tt := range tests {
+		t.Run(tt.value, func(t *testing.T) {
+			f := parsedFlags(t, "[filters]\nsnapshots = \""+tt.value+"\"\n")
+			opts, err := filterOptions(&f, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if opts.Snapshots != tt.want {
+				t.Errorf("Snapshots = %v, want %v", opts.Snapshots, tt.want)
+			}
+		})
+	}
+}
+
+func TestColumnModifiersApplyToTheEffectiveDefaults(t *testing.T) {
+	// -i is sugar for adding the inode columns, so a modifier spec has to see
+	// them: `dfx -i -o -mount` means "the usual columns, plus inodes, without
+	// the mount point".
+	f := parsedFlags(t, "", "-i", "-o", "-mount")
+	cols, err := columnsFor(&f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hasInodes, hasMount bool
+	for _, c := range cols {
+		switch c {
+		case "inodes":
+			hasInodes = true
+		case "mount":
+			hasMount = true
+		}
+	}
+	if !hasInodes {
+		t.Errorf("-i did not reach the modifier base: %v", cols)
+	}
+	if hasMount {
+		t.Errorf("-o -mount did not remove the mount column: %v", cols)
+	}
+}
+
+func TestExplicitColumnsIgnoreSugarFlags(t *testing.T) {
+	// Explicit means explicit: a bare list replaces everything.
+	f := parsedFlags(t, "", "-i", "-o", "size,mount")
+	cols, err := columnsFor(&f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cols) != 2 || cols[0] != "size" || cols[1] != "mount" {
+		t.Errorf("columns = %v, want exactly [size mount]", cols)
+	}
+}
+
+func TestNoBarRemovesTheBarFromTheModifierBase(t *testing.T) {
+	f := parsedFlags(t, "", "--no-bar", "-o", "+flags")
+	cols, err := columnsFor(&f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cols {
+		if c == "bar" {
+			t.Errorf("--no-bar did not remove the bar: %v", cols)
+		}
+	}
+	if !containsColumn(cols, "flags") {
+		t.Errorf("+flags not applied: %v", cols)
+	}
+}
+
+func TestDefaultColumnsIncludeTypeAndBarEndToEnd(t *testing.T) {
+	f := parsedFlags(t, "")
+	cols, err := columnsFor(&f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsColumn(cols, "type") {
+		t.Errorf("default view lacks the filesystem type: %v", cols)
+	}
+	if !containsColumn(cols, "bar") {
+		t.Errorf("default view lacks the usage graph: %v", cols)
+	}
+}
+
+func TestBarConfigKeys(t *testing.T) {
+	f := parsedFlags(t, `
+[defaults]
+bar = false
+bar_style = "dots"
+bar_width = 20
+`)
+	if !f.noBar || f.bar {
+		t.Errorf("bar = false not applied: bar=%v noBar=%v", f.bar, f.noBar)
+	}
+	if f.barStyle != "dots" {
+		t.Errorf("bar_style = %q", f.barStyle)
+	}
+	if f.barWidth != 20 {
+		t.Errorf("bar_width = %d", f.barWidth)
+	}
+}
+
+func TestBarFlagsBeatBarConfig(t *testing.T) {
+	f := parsedFlags(t, `
+[defaults]
+bar = false
+bar_style = "dots"
+bar_width = 20
+`, "--bar", "--bar-style", "ascii", "--bar-width", "5")
+	if f.noBar {
+		t.Error("--bar lost to config bar = false")
+	}
+	if f.barStyle != "ascii" {
+		t.Errorf("bar_style = %q, want the flag to win", f.barStyle)
+	}
+	if f.barWidth != 5 {
+		t.Errorf("bar_width = %d, want the flag to win", f.barWidth)
+	}
+}
+
+func TestInvalidBarSettingsAreRejected(t *testing.T) {
+	run := withConfig(t, "")
+	for _, args := range [][]string{
+		{"--bar-style", "sparkline"},
+		{"--bar-width", "0"},
+		{"--bar-width", "-1"},
+		{"--bar-width", "1000"},
+		{"--bar", "--no-bar"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			if _, _, err := run(append(args, "--color", "never")...); err == nil {
+				t.Errorf("dfx %s was accepted", strings.Join(args, " "))
+			}
+		})
+	}
+
+	// The same mistakes in the config file must be caught at load time.
+	for _, cfg := range []string{
+		"[defaults]\nbar_style = \"sparkline\"\n",
+		"[defaults]\nbar_width = 0\n",
+		"[defaults]\nbar_width = 500\n",
+	} {
+		badRun := withConfig(t, cfg)
+		if _, _, err := badRun("--color", "never"); err == nil {
+			t.Errorf("config %q was accepted", cfg)
+		}
+	}
+}
+
+func TestConfigTrackColourIsUsed(t *testing.T) {
+	run := withConfig(t, `
+[defaults]
+theme = "mine"
+bar_style = "ascii"
+
+[theme.mine]
+low = "#00ff00"
+track = "#112233"
+`)
+	out, _, err := run("--color", "always")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "\x1b[38;2;17;34;51m") {
+		t.Errorf("config track colour not used in the bar:\n%q", out)
+	}
+}

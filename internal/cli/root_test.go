@@ -2,13 +2,20 @@ package cli
 
 import (
 	"bytes"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/dewab-org/dfx/internal/config"
 )
 
 // execute runs the command with args and returns stdout, stderr and the error.
 func execute(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
+	// Point the config search at a path that cannot exist, so these tests
+	// describe dfx's behaviour rather than whatever is in the config file of
+	// whoever runs them.
+	t.Setenv(config.EnvConfigPath, filepath.Join(t.TempDir(), "absent.toml"))
 	var out, errBuf bytes.Buffer
 	cmd := NewRootCommand("test", &out, &errBuf)
 	cmd.SetArgs(args)

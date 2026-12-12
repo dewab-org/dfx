@@ -21,6 +21,9 @@ type Theme struct {
 	// Empty leaves the terminal's default.
 	HeaderColor string
 	DimColor    string
+	// TrackColor paints the unfilled part of the usage bar, so an empty bar
+	// reads as background rather than as data.
+	TrackColor string
 	// Capacity thresholds, low to high. A filesystem at or above HighAt is
 	// rendered in HighColor, and so on.
 	LowColor  string
@@ -57,6 +60,10 @@ func (t Theme) Cell(c Column, m mountinfo.Mount, text string) string {
 			return ansi(t.DimColor, text)
 		}
 		return ansi(t.capacityColor(m.InodeCapacity()), text)
+	case ColBar:
+		// Coloured by barCell, which paints the filled and unfilled parts
+		// separately; wrapping it again here would nest escapes.
+		return text
 	case ColFlags, ColType:
 		return ansi(t.DimColor, text)
 	case ColSource:
@@ -90,6 +97,7 @@ var themes = map[string]Theme{
 		Name:        "ansi",
 		HeaderColor: "1",
 		DimColor:    "2",
+		TrackColor:  "2",
 		LowColor:    "32",
 		MidColor:    "33",
 		HighColor:   "31",
@@ -101,6 +109,7 @@ var themes = map[string]Theme{
 		Name:        "catppuccin-mocha",
 		HeaderColor: "38;2;203;166;247", // mauve
 		DimColor:    "38;2;108;112;134", // overlay0
+		TrackColor:  "38;2;69;71;90",    // surface1
 		LowColor:    "38;2;166;227;161", // green
 		MidColor:    "38;2;249;226;175", // yellow
 		HighColor:   "38;2;243;139;168", // red
@@ -111,6 +120,7 @@ var themes = map[string]Theme{
 		Name:        "catppuccin-latte",
 		HeaderColor: "38;2;136;57;239",
 		DimColor:    "38;2;156;160;176",
+		TrackColor:  "38;2;204;208;218",
 		LowColor:    "38;2;64;160;43",
 		MidColor:    "38;2;223;142;29",
 		HighColor:   "38;2;210;15;57",
@@ -139,6 +149,57 @@ func KnownThemes() string {
 	names := make([]string, 0, len(themes))
 	for n := range themes {
 		names = append(names, n)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
+}
+
+// Registry resolves theme names, consulting user-defined themes before the
+// shipped ones so a config file can override a built-in palette by name.
+//
+// It is a type rather than a package-level map so that loading a config never
+// mutates global state: two Registries can coexist, which is what makes the
+// precedence tests straightforward.
+type Registry struct {
+	custom map[string]Theme
+}
+
+// NewRegistry builds a registry from user-defined themes. A nil or empty map
+// yields a registry serving only the shipped palettes.
+func NewRegistry(custom map[string]Theme) Registry {
+	return Registry{custom: custom}
+}
+
+// Lookup resolves a theme by name, preferring user-defined themes.
+func (r Registry) Lookup(name string) (Theme, error) {
+	if name == "" {
+		name = DefaultTheme
+	}
+	key := strings.ToLower(name)
+	if t, ok := r.custom[key]; ok {
+		return t, nil
+	}
+	if t, ok := themes[key]; ok {
+		return t, nil
+	}
+	return Theme{}, fmt.Errorf("unknown theme %q (known: %s)", name, r.Known())
+}
+
+// Known lists every available theme name, user-defined and shipped.
+func (r Registry) Known() string {
+	seen := map[string]bool{}
+	names := make([]string, 0, len(themes)+len(r.custom))
+	for n := range themes {
+		if !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+	}
+	for n := range r.custom {
+		if !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
 	}
 	sort.Strings(names)
 	return strings.Join(names, ", ")

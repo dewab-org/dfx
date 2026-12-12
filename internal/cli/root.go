@@ -8,8 +8,10 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"golang.org/x/term"
 
+	"github.com/dewab-org/dfx/internal/config"
 	"github.com/dewab-org/dfx/internal/mountinfo"
 	"github.com/dewab-org/dfx/internal/render"
 	"github.com/dewab-org/dfx/internal/units"
@@ -45,10 +47,29 @@ type flags struct {
 
 	color string
 	theme string
+
+	bar      bool
+	noBar    bool
+	barStyle string
+	barWidth int
+
+	noConfig bool
+
+	// registry resolves theme names. Its zero value serves only the shipped
+	// palettes, which is what --no-config and -P get.
+	registry render.Registry
 }
 
 // NewRootCommand builds the dfx command.
 func NewRootCommand(version string, stdout, stderr io.Writer) *cobra.Command {
+	cmd, _ := newRootCommand(version, stdout, stderr)
+	return cmd
+}
+
+// newRootCommand also returns the flag state the command parses into, so that
+// tests can assert on config precedence without having to enumerate the
+// mounts of whatever machine they run on.
+func newRootCommand(version string, stdout, stderr io.Writer) (*cobra.Command, *flags) {
 	var f flags
 
 	cmd := &cobra.Command{
@@ -110,19 +131,59 @@ rules would hide.`),
 	fs.BoolVarP(&f.total, "total", "c", false, "add a grand total row")
 
 	fs.StringVar(&f.color, "color", "auto", "when to colour output: auto, always, never")
-	fs.StringVar(&f.theme, "theme", render.DefaultTheme, "colour theme ("+render.KnownThemes()+")")
+	fs.StringVar(&f.theme, "theme", render.DefaultTheme, "colour theme ("+render.KnownThemes()+", plus any defined in the config file)")
+	fs.BoolVar(&f.noConfig, "no-config", false, "ignore the config file ("+config.EnvConfigPath+" and ~/.config/dfx/config.toml)")
+
+	fs.BoolVar(&f.bar, "bar", false, "show the usage graph (default)")
+	fs.BoolVar(&f.noBar, "no-bar", false, "hide the usage graph")
+	fs.StringVar(&f.barStyle, "bar-style", string(render.DefaultBarStyle), "usage graph style ("+render.KnownBarStyles()+")")
+	fs.IntVar(&f.barWidth, "bar-width", render.DefaultBarWidth, "usage graph width in columns")
 
 	showVersion := fs.BoolP("version", "v", false, "print version and exit")
 
-	cmd.RunE = func(_ *cobra.Command, args []string) error {
+	cmd.RunE = func(c *cobra.Command, args []string) error {
 		if *showVersion {
 			_, err := fmt.Fprintf(stdout, "dfx %s\n", version)
 			return err
 		}
-		return run(&f, args, stdout)
+		return runWithConfig(&f, c.Flags(), args, stdout, stderr)
 	}
 
-	return cmd
+	cmd.AddCommand(newConfigCommand(stdout, stderr))
+
+	return cmd, &f
+}
+
+// runWithConfig loads the config file, applies it under the precedence rules,
+// and then runs.
+//
+// -P is deliberately hermetic: it skips the config file entirely. -P exists so
+// that other programs can parse dfx's output, and a -P whose column set, units
+// or row set depended on the invoking user's config file would not be an
+// escape hatch at all. --columns is already ignored for -P and containers are
+// never collapsed for it, so this is the same promise extended to config.
+func runWithConfig(f *flags, fs *pflag.FlagSet, args []string, stdout, stderr io.Writer) error {
+	if !f.noConfig && !f.posix {
+		res, err := config.Load()
+		if err != nil {
+			return err
+		}
+		for _, w := range res.Warnings {
+			// A warning that cannot be written is not worth failing over; the
+			// config itself still loaded.
+			_, _ = fmt.Fprintf(stderr, "dfx: %s: %s\n", res.Path, w)
+		}
+
+		applyConfig(f, fs, res.Config)
+
+		custom, err := res.Config.RenderThemes()
+		if err != nil {
+			return err
+		}
+		f.registry = render.NewRegistry(custom)
+	}
+
+	return run(f, args, stdout)
 }
 
 func run(f *flags, args []string, stdout io.Writer) error {
@@ -144,9 +205,17 @@ func run(f *flags, args []string, stdout io.Writer) error {
 		return err
 	}
 
-	theme, err := render.LookupTheme(f.theme)
+	theme, err := f.registry.Lookup(f.theme)
 	if err != nil {
 		return err
+	}
+
+	barStyle, err := render.ParseBarStyle(f.barStyle)
+	if err != nil {
+		return err
+	}
+	if f.barWidth < 1 || f.barWidth > render.MaxBarWidth {
+		return fmt.Errorf("--bar-width %d out of range 1-%d", f.barWidth, render.MaxBarWidth)
 	}
 
 	useColor, err := resolveColor(f.color, stdout)
@@ -160,6 +229,8 @@ func run(f *flags, args []string, stdout io.Writer) error {
 		Color:     useColor,
 		Theme:     theme,
 		Total:     f.total,
+		BarStyle:  barStyle,
+		BarWidth:  f.barWidth,
 	}
 
 	switch {
@@ -210,6 +281,9 @@ func filterOptions(f *flags, args []string) (mountinfo.Options, error) {
 	if f.snapshots && f.onlySnapshots {
 		return mountinfo.Options{}, fmt.Errorf("--snapshots and --only-snapshots are mutually exclusive")
 	}
+	if f.bar && f.noBar {
+		return mountinfo.Options{}, fmt.Errorf("--bar and --no-bar are mutually exclusive")
+	}
 
 	opts := mountinfo.Options{
 		All:        f.all,
@@ -244,23 +318,46 @@ func filterOptions(f *flags, args []string) (mountinfo.Options, error) {
 	return opts, nil
 }
 
+// columnsFor resolves the column set.
+//
+// --no-bar, -Y and -i are sugar over the default set, so they are applied
+// first and --columns is then resolved against the result. That makes
+// `dfx -i -o -mount` mean "the usual columns, plus inodes, without the mount
+// point", which is what the modifier syntax is for.
+//
+// An explicit --columns list replaces everything, sugar flags included:
+// explicit means explicit.
 func columnsFor(f *flags) ([]render.Column, error) {
-	if f.columns != "" {
-		return render.ParseColumns(f.columns)
+	base := make([]render.Column, 0, len(render.DefaultColumns)+len(render.InodeColumns))
+	for _, c := range render.DefaultColumns {
+		if c == render.ColBar && f.noBar {
+			continue
+		}
+		base = append(base, c)
 	}
-
-	cols := make([]render.Column, 0, len(render.DefaultColumns)+len(render.InodeColumns)+1)
-	cols = append(cols, render.DefaultColumns...)
-
-	if f.showType {
-		// After the source, where df -Y puts it.
-		withType := []render.Column{cols[0], render.ColType}
-		cols = append(withType, cols[1:]...)
+	// The type column is already in the default set, so -Y is normally a
+	// no-op; it still matters against a config-set list that omits it.
+	if f.showType && !containsColumn(base, render.ColType) {
+		withType := []render.Column{base[0], render.ColType}
+		base = append(withType, base[1:]...)
 	}
 	if f.inodes && !f.noInos {
-		cols = append(cols, render.InodeColumns...)
+		base = append(base, render.InodeColumns...)
 	}
-	return cols, nil
+
+	if f.columns != "" {
+		return render.ParseColumns(f.columns, base)
+	}
+	return base, nil
+}
+
+func containsColumn(cols []render.Column, want render.Column) bool {
+	for _, c := range cols {
+		if c == want {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveColor decides whether to emit ANSI escapes.
