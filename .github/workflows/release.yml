@@ -83,14 +83,23 @@ jobs:
       # resolve and fails the run before anything is built.
       - uses: sigstore/cosign-installer@v4.1.4
 
-      - name: Check the release config
-        run: goreleaser check
-
+      # install-only, so goreleaser is on PATH for the two explicit runs
+      # below. `goreleaser check` cannot come before this step: the action
+      # is what installs the binary, and running the check first fails with
+      # "command not found" rather than checking anything.
       - uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
           version: "~> v2"
-          args: release --clean
+          install-only: true
+
+      # Catches a config that is valid YAML but not a valid GoReleaser
+      # config, before any artifact is built.
+      - name: Check the release config
+        run: goreleaser check
+
+      - name: Build and publish the release
+        run: goreleaser release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
