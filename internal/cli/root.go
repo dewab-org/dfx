@@ -296,6 +296,7 @@ func output(f *flags, mounts []mountinfo.Mount, stdout io.Writer) error {
 		AmbiguousWidth: ambiguous,
 		BoxStyle:       box,
 		Layout:         lay,
+		NoBar:          f.noBar,
 	}
 
 	switch {

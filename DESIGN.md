@@ -816,18 +816,38 @@ does not query the terminal, and output should not change when piped. Its glyph
 follows the box style, so under a wide ambiguous-width policy it falls back to
 ASCII for the reason given under Frame style.
 
-Honestly: `group` is most useful with `--no-collapse`, or on a Linux host with
-several volumes on one device. With APFS collapsing on, a Mac typically yields
-one row per group, and the grouping is pure overhead. Even with
-`--no-collapse` the groups are per slice (`disk3s1`, `disk3s5`), not per
-container, since the heading comes from the source and not from the container
-name. `--total` is ignored here: a grand total under device sections would
-read as the last device's own figure, and a per-group total would repeat the
-only row in the common case.
+The heading is the APFS container when the volume is in one, and the device
+node otherwise. The container is what the volumes genuinely share, and it is
+what the figures describe; the slices' own device nodes are not. Keying on the
+source would scatter one container's volumes into a section each under
+`--no-collapse` -- `disk3s1s1` here, `disk3s5` there -- which is precisely the
+case the layout exists for. With collapsing on, the container is already one
+row and the heading simply names it.
+
+The mount column is measured across every section but capped at 32 cells,
+because the two obvious widths are both wrong. Measured across every row with
+no cap, one outlier pads all of them: `dfx -a --layout group` turns up a
+90-character `/Volumes/.timemachine/<uuid>/<date>.backup` path, and every
+other row then carries about eighty columns of nothing. Measured within each
+section instead, the common case goes ragged -- with APFS collapsing on, a Mac
+yields one row per section, so no two bars would start in the same column.
+
+So rows align on the widest mount point up to the cap, and anything past it
+overflows on its own line rather than taxing the rest. The cap keeps the
+longest aligned row inside the 78 columns these layouts target.
+
+Honestly: `group` is still most useful with `--no-collapse`, or on a Linux host
+with several volumes on one device. With APFS collapsing on, a Mac typically
+yields one row per group, and the grouping is pure overhead. `--total` is
+ignored here: a grand total under device sections would read as the last
+device's own figure, and a per-group total would repeat the only row in the
+common case.
 
 Both layouts have a fixed shape, so like `-P` they ignore `--columns` rather
-than rejecting it. `--no-bar` works by dropping the bar column, so it does not
-hide the bar here either; `--bar-style` and `--bar-width` are honoured. Colour
+than rejecting it. `--no-bar` is honoured all the same, through its own option
+rather than the column list: declining to reshape for a column selection is a
+documented property of these layouts, but silently dropping a flag someone
+typed is just a bug. `--bar-style` and `--bar-width` are honoured too. Colour
 reinforces and never carries, as everywhere: they are tested with colour off.
 
 ### Why the default column set changed with it

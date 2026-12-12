@@ -16,9 +16,12 @@ import (
 //
 // Both therefore ignore --columns and the config file's columns, in the same
 // way and for the same reason that -P does: the shape is the point. A column
-// selection is not an error here, it is simply not consulted. That also means
-// --no-bar does not hide the bar, since it works by dropping the bar column;
-// --bar-style and --bar-width are honoured.
+// selection is not an error here, it is simply not consulted.
+//
+// --no-bar is honoured all the same, through Options.NoBar rather than the
+// column list. Declining to reshape for a column selection is a documented
+// property of these layouts; silently dropping a flag someone typed is just
+// a bug. --bar-style and --bar-width are honoured too.
 
 // lineRow is one filesystem, formatted but not yet laid out.
 type lineRow struct {
@@ -120,10 +123,17 @@ func Compact(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
 	widths.pct = max(widths.pct, 4)
 
 	for _, r := range rows {
-		line := pctField(r, widths.pct, opts, m) + " " +
-			barField(r, widths.bar, opts, m) + "  " +
-			padColoured(r.avail, r.avail, widths.avail, true, m) + " free  " +
-			r.mount.MountPoint
+		var b strings.Builder
+		b.WriteString(pctField(r, widths.pct, opts, m))
+		if !opts.NoBar {
+			b.WriteString(" ")
+			b.WriteString(barField(r, widths.bar, opts, m))
+		}
+		b.WriteString("  ")
+		b.WriteString(padColoured(r.avail, r.avail, widths.avail, true, m))
+		b.WriteString(" free  ")
+		b.WriteString(r.mount.MountPoint)
+		line := b.String()
 		if _, err := fmt.Fprintln(w, trimRightSpace(line)); err != nil {
 			return err
 		}
@@ -133,6 +143,9 @@ func Compact(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
 
 // groupIndent is how far rows sit in from their section's rule.
 const groupIndent = 3
+
+// groupMountCap bounds the mount column in the group layout. See Group.
+const groupMountCap = 32
 
 // groupRuleWidth is the width a section rule fills to. It is a constant and
 // not the terminal width on purpose: dfx never queries the terminal (output
@@ -161,6 +174,25 @@ func deviceName(source string) string {
 	}
 }
 
+// groupKey is the heading a mount is grouped under.
+//
+// The APFS container wins when there is one, because the container is the
+// thing the volumes genuinely share and the figure they genuinely share. Its
+// device node is not: under --no-collapse the slices of one container come
+// through as disk3s1s1, disk3s5 and so on, which grouping by device node
+// would scatter into a section each -- and several volumes on one container
+// is the case this layout exists for. With collapsing on, a container is
+// already one row, so the key simply names it.
+//
+// Off a container -- hfs, smbfs, a Linux host -- Container is empty and the
+// device node is the right key.
+func groupKey(m mountinfo.Mount) string {
+	if m.Container != "" {
+		return m.Container
+	}
+	return deviceName(m.Source)
+}
+
 // Group writes the filesystems in sections keyed by device:
 //
 //	── disk3 ──────────────────────────
@@ -179,6 +211,18 @@ func Group(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
 	m := opts.measurer()
 	rows := newLineRows(mounts, opts)
 	widths := measureLines(rows, m)
+	// Capped, because the two obvious widths are both wrong. Measured across
+	// every row, one outlier pads all of them: `dfx -a --layout group` turns
+	// up a 90-character /Volumes/.timemachine/<uuid>/<date>.backup path, and
+	// every other row then carries about eighty columns of nothing. Measured
+	// within each section, the common case goes ragged instead -- with APFS
+	// collapsing on a Mac yields one row per section, so no two bars would
+	// start in the same column.
+	//
+	// So: align on the widest mount point up to the cap, and let anything
+	// past it overflow on its own line rather than taxing the rest. The cap
+	// leaves the longest row inside the 78 columns the layouts target.
+	widths.mount = min(widths.mount, groupMountCap)
 
 	var (
 		names  []string
@@ -186,7 +230,7 @@ func Group(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
 		index  = map[string]int{}
 	)
 	for _, r := range rows {
-		name := deviceName(r.mount.Source)
+		name := groupKey(r.mount)
 		i, ok := index[name]
 		if !ok {
 			i = len(names)
@@ -202,12 +246,17 @@ func Group(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
 			return err
 		}
 		for _, r := range groups[i] {
-			line := strings.Repeat(" ", groupIndent) + strings.Join([]string{
+			fields := []string{
 				padColoured(r.mount.MountPoint, r.mount.MountPoint, widths.mount, false, m),
-				barField(r, widths.bar, opts, m),
+			}
+			if !opts.NoBar {
+				fields = append(fields, barField(r, widths.bar, opts, m))
+			}
+			fields = append(fields,
 				pctField(r, widths.pct, opts, m),
-				padColoured(r.avail, r.avail, widths.avail, true, m) + " free of " + r.size,
-			}, "  ")
+				padColoured(r.avail, r.avail, widths.avail, true, m)+" free of "+r.size,
+			)
+			line := strings.Repeat(" ", groupIndent) + strings.Join(fields, "  ")
 			if _, err := fmt.Fprintln(w, trimRightSpace(line)); err != nil {
 				return err
 			}

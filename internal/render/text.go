@@ -42,6 +42,12 @@ type Options struct {
 	// default; it is only consulted by Render, since POSIX and JSON have a
 	// fixed shape.
 	Layout Layout
+	// NoBar hides the usage graph in the layouts that have no column list.
+	// Airy and box implement --no-bar by dropping the bar column, which the
+	// fixed-shape layouts do not consult; without this they would ignore an
+	// explicit instruction, and ignoring a flag is worse than ignoring a
+	// column selection the layout never promised to honour.
+	NoBar bool
 }
 
 // BoxStyle names a table frame glyph set.
