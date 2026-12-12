@@ -491,9 +491,9 @@ func tableWidths(out string, p textwidth.Policy) []int {
 }
 
 func TestTableNotRaggedWhenAmbiguousIsWide(t *testing.T) {
-	// Regression: smooth uses block glyphs that are East-Asian Ambiguous, so
+	// Regression: blocks uses block glyphs that are East-Asian Ambiguous, so
 	// under a wide policy a bar's width varied with its fill (10 cells empty,
-	// 17 at half, 20 full) and the table went ragged. Compared by display
+	// 15 at half, 20 full) and the table went ragged. Compared by display
 	// width, not rune count, which would hide exactly this.
 	mounts := append(sample(),
 		mountinfo.Mount{Source: "/dev/e", MountPoint: "/empty", FSType: "apfs", Total: 100, Used: 0, Free: 100, Local: true},
@@ -504,7 +504,7 @@ func TestTableNotRaggedWhenAmbiguousIsWide(t *testing.T) {
 			o := opts()
 			o.Columns = DefaultColumns
 			o.Color = color
-			o.BarStyle = BarSmooth
+			o.BarStyle = BarBlocks
 			o.AmbiguousWidth = p
 			theme, _ := LookupTheme("catppuccin-mocha")
 			o.Theme = theme
@@ -565,7 +565,7 @@ func renderTable(t *testing.T, o Options) string {
 		mountinfo.Mount{Source: "/dev/f", MountPoint: "/Volumes/Cafe\u0301", FSType: "apfs", Total: 100, Used: 100, Free: 0, Local: true},
 	)
 	o.Columns = DefaultColumns
-	o.BarStyle = BarSmooth
+	o.BarStyle = BarBlocks
 	var buf strings.Builder
 	if err := Table(&buf, mounts, o); err != nil {
 		t.Fatal(err)

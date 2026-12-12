@@ -75,7 +75,7 @@ dfx -T noapfs            # exclude a filesystem type
 dfx -i                   # add inode columns
 dfx --plain              # no frame, for pipes and scripts
 dfx --no-bar             # hide the usage graph
-dfx --bar-style braille  # see "Usage graph" below
+dfx --bar-style braille  # seven styles; see "Usage graph" below
 dfx --theme catppuccin-mocha
 dfx --json               # machine-readable
 dfx -P                   # POSIX output for parsers
@@ -98,20 +98,21 @@ mean either "exactly these two" or "the defaults plus two".
 
 ### Usage graph
 
-Ten styles. `smooth` is the default; it subdivides each cell eight ways with
-partial blocks, because a ten-cell bar of whole blocks cannot tell 91% from
-94%.
+Seven styles, `blocks` by default.
 
 ```text
-smooth     ██████▌░░░      vertical   ██████▅▁▁▁
-blocks     ██████░░░░      braille    ⣿⣿⣿⣿⣿⡇⠤⠤⠤⠤
-dots       ●●●●●●····      pips       ▮▮▮▮▮▮▯▯▯▯
-ascii      ######----      squares    ▪▪▪▪▪▪▫▫▫▫
-ascii-dot  ######....      rings      ◉◉◉◉◉◉◌◌◌◌
+blocks     ██████▒▒▒▒      squares    ▪▪▪▪▪▪▫▫▫▫
+braille    ⣿⣿⣿⣿⣿⡇⠤⠤⠤⠤      rings      ◉◉◉◉◉◉◌◌◌◌
+pips       ▮▮▮▮▮▮▯▯▯▯      ascii      ######----
+                           ascii-dot  ######....
 ```
 
 Set with `--bar-style`, or `bar_style` in config. `--bar-width` sets the
 length, `--no-bar` removes it.
+
+`braille` is the one with sub-cell resolution — a half cell is the left dot
+column — so it reads more finely than `blocks` at the same width, and it is
+exact-width on every terminal.
 
 ### Terminals that treat ambiguous-width characters as wide
 
@@ -128,9 +129,10 @@ light, heavy, double and rounded alike — is itself ambiguous-width and cannot
 align there. Set `ambiguous_width = "wide"` in config to make it permanent, or
 leave it at `auto`, which reads your locale.
 
-The `braille`, `pips`, `squares`, `rings`, `ascii` and `ascii-dot` bar styles
-are exact-width under either setting; `smooth`, `blocks`, `dots` and `vertical`
-are not, because their block and dot glyphs are ambiguous.
+Every bar style except `blocks` is exact-width under either setting. `blocks`
+is built from `█` and `▒`, which are ambiguous-width, so it renders at double
+width there — consistently at any fill, so the table stays square, but
+`braille` is the closer-looking alternative if that bothers you.
 
 ### Configuration
 
@@ -146,7 +148,7 @@ Read from `$DFX_CONFIG`, else `$XDG_CONFIG_HOME/dfx/config.toml`, else
 ```toml
 [defaults]
 theme     = "catppuccin-mocha"
-bar_style = "smooth"
+bar_style = "blocks"
 bar_width = 12
 box_style = "unicode"      # or "ascii"
 ambiguous_width = "auto"   # auto | narrow | wide

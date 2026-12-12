@@ -11,8 +11,8 @@ import (
 )
 
 var allBarStyles = []BarStyle{
-	BarBlocks, BarSmooth, BarDots, BarAscii,
-	BarAsciiDot, BarBraille, BarVertical, BarPips, BarSquares, BarRings,
+	BarBlocks, BarAscii,
+	BarAsciiDot, BarBraille, BarPips, BarSquares, BarRings,
 }
 
 func TestBarWidthIsExact(t *testing.T) {
@@ -69,40 +69,6 @@ func TestBarBrailleHasTwoSubSteps(t *testing.T) {
 	}
 }
 
-func TestBarVerticalHasSevenSubSteps(t *testing.T) {
-	// Six partials make seven buckets, ascending in height.
-	partials := []rune("▂▃▄▅▆▇")
-	var seen []rune
-	for step := 1; step <= 6; step++ {
-		got := []rune(Bar((float64(step)+0.01)/7, BarVertical, 1))
-		if len(got) != 1 {
-			t.Fatalf("step %d: %q is not one glyph", step, string(got))
-		}
-		seen = append(seen, got[0])
-	}
-	if string(seen) != string(partials) {
-		t.Errorf("partials by step = %q, want ascending %q", string(seen), string(partials))
-	}
-	// The first seventh is still empty and the last bucket is not full.
-	if got := Bar(0.1, BarVertical, 1); got != "▁" {
-		t.Errorf("below one seventh = %q, want the baseline", got)
-	}
-	if got := Bar(0.99, BarVertical, 1); got != "▇" {
-		t.Errorf("0.99 = %q, want the tallest partial", got)
-	}
-}
-
-func TestBarSmoothUnchangedByBucketGeneralisation(t *testing.T) {
-	// Seven partials still mean eight buckets, as before the formula was
-	// generalised. Spot-check every eighth of a single cell.
-	want := []string{"░", "▏", "▎", "▍", "▌", "▋", "▊", "▉"}
-	for i, w := range want {
-		if got := Bar((float64(i)+0.01)/8, BarSmooth, 1); got != w {
-			t.Errorf("eighth %d = %q, want %q", i, got, w)
-		}
-	}
-}
-
 func TestBarClampsOutOfRangeFractions(t *testing.T) {
 	// A filesystem reporting nonsense must not produce a ragged table.
 	empty := Bar(0, BarAscii, 10)
@@ -144,26 +110,11 @@ func TestBarWithoutPartialGlyphsRounds(t *testing.T) {
 	}
 }
 
-func TestBarSmoothDistinguishesNearbyValues(t *testing.T) {
-	// The reason the smooth style exists: a ten-cell bar of whole blocks
-	// cannot tell 91% from 94%.
-	a := Bar(0.91, BarSmooth, 10)
-	b := Bar(0.94, BarSmooth, 10)
-	if a == b {
-		t.Errorf("smooth bar renders 91%% and 94%% identically as %q", a)
-	}
-
-	coarse := Bar(0.91, BarBlocks, 10) == Bar(0.94, BarBlocks, 10)
-	if !coarse {
-		t.Error("precondition: whole-block bars were expected to collide here")
-	}
-}
-
 func TestBarZeroWidthIsEmpty(t *testing.T) {
-	if got := Bar(0.5, BarSmooth, 0); got != "" {
+	if got := Bar(0.5, BarBlocks, 0); got != "" {
 		t.Errorf("Bar(width 0) = %q, want empty", got)
 	}
-	if got := Bar(0.5, BarSmooth, -3); got != "" {
+	if got := Bar(0.5, BarBlocks, -3); got != "" {
 		t.Errorf("Bar(negative width) = %q, want empty", got)
 	}
 }
@@ -175,7 +126,7 @@ func TestBarUnknownStyleFallsBackToDefault(t *testing.T) {
 }
 
 func TestParseBarStyle(t *testing.T) {
-	names := []string{"ASCII", " dots ", "ASCII-Dot"}
+	names := []string{"ASCII", " blocks ", "ASCII-Dot"}
 	for _, s := range allBarStyles {
 		names = append(names, string(s))
 	}
@@ -184,8 +135,8 @@ func TestParseBarStyle(t *testing.T) {
 			t.Errorf("ParseBarStyle(%q): %v", name, err)
 		}
 	}
-	if len(allBarStyles) != 10 || len(barStyles) != 10 {
-		t.Errorf("have %d styles in the table, want ten", len(barStyles))
+	if len(allBarStyles) != 7 || len(barStyles) != 7 {
+		t.Errorf("have %d styles in the table, want seven", len(barStyles))
 	}
 	if got, err := ParseBarStyle(""); err != nil || got != DefaultBarStyle {
 		t.Errorf("ParseBarStyle(\"\") = %v, %v; want the default", got, err)
@@ -305,7 +256,7 @@ func TestTableWithBarIsNotRagged(t *testing.T) {
 	o := opts()
 	o.Columns = DefaultColumns
 	o.Color = true
-	o.BarStyle = BarSmooth
+	o.BarStyle = BarBlocks
 	o.BarWidth = 10
 	theme, _ := LookupTheme("catppuccin-mocha")
 	o.Theme = theme
@@ -324,6 +275,20 @@ func TestTableWithBarIsNotRagged(t *testing.T) {
 		}
 		if n != width {
 			t.Fatalf("ragged box with bar: width %d, want %d\n%s", n, width, buf.String())
+		}
+	}
+}
+
+func TestBarBlocksWidthIsUniformUnderWide(t *testing.T) {
+	// Regression: the blocks track was ░, which is East-Asian Narrow, against
+	// a █ fill that is Ambiguous. Under the Wide policy the bar's own display
+	// width then varied with fill (10 cells empty, 15 at half, 20 full). The
+	// track is ▒, Ambiguous like █, so every glyph measures the same.
+	m := textwidth.New(textwidth.Wide)
+	want := m.StringWidth(Bar(0, BarBlocks, 10))
+	for _, f := range []float64{0, 0.05, 0.3, 0.5, 0.77, 0.99, 1.0} {
+		if got := m.StringWidth(Bar(f, BarBlocks, 10)); got != want {
+			t.Errorf("Bar(%v, blocks, 10) is %d cells wide under Wide, want %d at any fill", f, got, want)
 		}
 	}
 }

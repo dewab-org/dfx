@@ -13,11 +13,6 @@ type BarStyle string
 const (
 	// BarBlocks fills with solid blocks against a light shade.
 	BarBlocks BarStyle = "blocks"
-	// BarSmooth is BarBlocks with partial eighth-width blocks, so a bar of
-	// modest width still distinguishes 91% from 94%.
-	BarSmooth BarStyle = "smooth"
-	// BarDots fills with round dots against interpuncts.
-	BarDots BarStyle = "dots"
 	// BarAscii uses only ASCII, for terminals and fonts that mangle the rest.
 	BarAscii BarStyle = "ascii"
 	// BarAsciiDot is BarAscii with a dotted track.
@@ -25,9 +20,6 @@ const (
 	// BarBraille fills with full braille cells against a dotted track. Every
 	// glyph is East-Asian-Width Narrow.
 	BarBraille BarStyle = "braille"
-	// BarVertical fills with full blocks against a low baseline, with
-	// partial-height blocks for the edge cell.
-	BarVertical BarStyle = "vertical"
 	// BarPips fills with solid against hollow rectangles. Narrow.
 	BarPips BarStyle = "pips"
 	// BarSquares fills with solid against hollow small squares. Narrow.
@@ -37,7 +29,7 @@ const (
 )
 
 // DefaultBarStyle is the style used when none is requested.
-const DefaultBarStyle = BarSmooth
+const DefaultBarStyle = BarBlocks
 
 // DefaultBarWidth is the bar's width in cells when none is requested.
 const DefaultBarWidth = 10
@@ -53,17 +45,16 @@ type barGlyphs struct {
 }
 
 var barStyles = map[BarStyle]barGlyphs{
-	BarBlocks: {full: '█', empty: '░'},
-	BarSmooth: {
-		full:    '█',
-		empty:   '░',
-		partial: []rune{'▏', '▎', '▍', '▌', '▋', '▊', '▉'},
-	},
-	BarDots:  {full: '●', empty: '·'},
-	BarAscii: {full: '#', empty: '-'},
+	// The track is ▒ (U+2592), not ░ (U+2591): █ is East-Asian-Width
+	// Ambiguous but ░ is Narrow, so the mixed pair made the bar's own display
+	// width vary with its fill. Measured on a wide-ambiguous terminal, a
+	// ten-glyph bar occupied 10 cells empty, 15 at 50% and 20 full. ▒ is
+	// Ambiguous like █, so every glyph is the same width and the bar is
+	// uniform at any fill.
+	BarBlocks: {full: '█', empty: '▒'},
+	BarAscii:  {full: '#', empty: '-'},
 	// Braille has one partial glyph, so each cell has two sub-steps.
 	BarBraille:  {full: '⣿', empty: '⠤', partial: []rune{'⡇'}},
-	BarVertical: {full: '█', empty: '▁', partial: []rune{'▂', '▃', '▄', '▅', '▆', '▇'}},
 	BarPips:     {full: '▮', empty: '▯'},
 	BarSquares:  {full: '▪', empty: '▫'},
 	BarRings:    {full: '◉', empty: '◌'},
@@ -113,8 +104,8 @@ func Bar(fraction float64, style BarStyle, width int) string {
 		fraction = 1
 	}
 
-	// The cell divides into len(partial)+1 sub-steps: smooth has seven
-	// partial glyphs and so eight steps, braille one and so two.
+	// The cell divides into len(partial)+1 sub-steps: braille has one
+	// partial glyph and so two steps.
 	k := len(g.partial)
 	total := fraction * float64(width)
 	full := int(total)

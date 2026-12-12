@@ -31,8 +31,7 @@ func TestStringWidth(t *testing.T) {
 		in           string
 		narrow, wide int
 	}{
-		// Ambiguous glyphs are the reason the policy exists: smooth, blocks,
-		// dots and vertical bars use them.
+		// Ambiguous glyphs are the reason the policy exists: the blocks bar uses them.
 		{"ambiguous block", "█", 1, 2},
 		{"ambiguous dot", "●", 1, 2},
 		// These styles were added because their glyphs are Narrow, so they

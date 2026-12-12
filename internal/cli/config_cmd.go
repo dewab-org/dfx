@@ -50,16 +50,15 @@ const starterConfig = `# dfx configuration.
 # total   = false
 
 # The usage graph in the "bar" column.
-# Styles: smooth (partial blocks), blocks, dots, ascii, ascii-dot, braille,
-#         vertical, pips, squares, rings.
+# Styles: blocks, braille, pips, squares, rings, ascii, ascii-dot.
 # braille, pips, squares, rings and the ascii styles use only characters
 # that every terminal draws one cell wide.
 # bar       = true
-# bar_style = "smooth"
+# bar_style = "blocks"
 # bar_width = 10   # counts characters, not terminal cells
 
-# How to measure East-Asian-ambiguous characters (the blocks used by smooth,
-# blocks and vertical, and dots) when aligning columns. Some terminals draw
+# How to measure East-Asian-ambiguous characters (the blocks used by the
+# blocks style) when aligning columns. Some terminals draw
 # them two cells wide, such as iTerm2 with "Ambiguous characters are double
 # width", or CJK locales. auto follows the locale; narrow or wide forces it.
 # ambiguous_width = "auto"

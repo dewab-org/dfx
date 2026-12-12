@@ -412,13 +412,13 @@ func TestBarConfigKeys(t *testing.T) {
 	f := parsedFlags(t, `
 [defaults]
 bar = false
-bar_style = "dots"
+bar_style = "ascii-dot"
 bar_width = 20
 `)
 	if !f.noBar || f.bar {
 		t.Errorf("bar = false not applied: bar=%v noBar=%v", f.bar, f.noBar)
 	}
-	if f.barStyle != "dots" {
+	if f.barStyle != "ascii-dot" {
 		t.Errorf("bar_style = %q", f.barStyle)
 	}
 	if f.barWidth != 20 {
@@ -430,7 +430,7 @@ func TestBarFlagsBeatBarConfig(t *testing.T) {
 	f := parsedFlags(t, `
 [defaults]
 bar = false
-bar_style = "dots"
+bar_style = "ascii-dot"
 bar_width = 20
 `, "--bar", "--bar-style", "ascii", "--bar-width", "5")
 	if f.noBar {
@@ -513,7 +513,7 @@ func TestConfigAmbiguousWidthAppliesAndFlagWins(t *testing.T) {
 
 func TestNewBarStylesAreAcceptedEndToEnd(t *testing.T) {
 	run := withConfig(t, "")
-	for _, style := range []string{"braille", "vertical", "pips", "squares", "rings", "ascii-dot"} {
+	for _, style := range []string{"braille", "pips", "squares", "rings", "ascii-dot"} {
 		if _, _, err := run("--bar-style", style, "--color", "never"); err != nil {
 			t.Errorf("--bar-style %s rejected: %v", style, err)
 		}

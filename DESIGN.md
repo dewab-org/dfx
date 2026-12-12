@@ -380,46 +380,69 @@ the shape of a row is readable at a glance in a way a number is not.
 
 ### Styles
 
-| style | full | track | partials | sub-steps per cell |
-| --- | --- | --- | --- | --- |
-| `smooth` (default) | `█` | `░` | `▏▎▍▌▋▊▉` | 8 |
-| `vertical` | `█` | `▁` | `▂▃▄▅▆▇` | 7 |
-| `blocks` | `█` | `░` | — | 1 |
-| `dots` | `●` | `·` | — | 1 |
-| `braille` | `⣿` | `⠤` | `⡇` | 2 |
-| `pips` | `▮` | `▯` | — | 1 |
-| `squares` | `▪` | `▫` | — | 1 |
-| `rings` | `◉` | `◌` | — | 1 |
-| `ascii` | `#` | `-` | — | 1 |
-| `ascii-dot` | `#` | `.` | — | 1 |
-
-Sub-steps matter: a ten-cell bar of whole blocks cannot tell 91% from 94%.
-`smooth` subdivides each cell eight ways with partial-width blocks, which is
-why it is the default.
-
-`vertical` encodes the boundary cell's partial as **height** rather than
-width, so the bar has a ramped trailing edge instead of a narrowing sliver:
-
-```text
-  25%  ███▁▁▁▁▁▁▁▁▁
-  50%  ██████▁▁▁▁▁▁
-  91%  ██████████▇▁
- 100%  ████████████
-```
+| style | full | track | partials | sub-steps per cell | width |
+| --- | --- | --- | --- | --- | --- |
+| `blocks` (default) | `█` | `▒` | — | 1 | ambiguous |
+| `braille` | `⣿` | `⠤` | `⡇` | 2 | narrow |
+| `pips` | `▮` | `▯` | — | 1 | narrow |
+| `squares` | `▪` | `▫` | — | 1 | narrow |
+| `rings` | `◉` | `◌` | — | 1 | narrow |
+| `ascii` | `#` | `-` | — | 1 | narrow |
+| `ascii-dot` | `#` | `.` | — | 1 | narrow |
 
 `braille` gets exactly two sub-steps, because a braille cell is two dot
 columns wide: a half cell is the left column, `⡇`. Its track is `⠤`, a dotted
 baseline. `⠿` was rejected as too dense to contrast with `⣿`, and the blank
-`⠀` as invisible, which loses the "how much is left" cue entirely.
+`⠀` as invisible, which loses the "how much is left" cue entirely. It is the
+only style with sub-cell resolution, and the only non-ASCII one that is
+exact-width everywhere, which makes it the one to reach for when either
+property matters.
+
+### Rejected: `smooth`, `dots` and `vertical`
+
+Three styles were shipped and then removed, which is worth recording so they
+are not reinvented.
+
+`smooth` subdivided each cell eight ways with partial-width blocks
+(`▏▎▍▌▋▊▉`) and was the original default. `vertical` did the same with
+partial-*height* blocks (`▂▃▄▅▆▇`), giving a ramped trailing edge. `dots` used
+`●` against a `·` track.
+
+All three are built from East-Asian-Width Ambiguous glyphs, and the two
+partial sets are the worst case: a style's resolution then depends entirely on
+glyphs that some terminals draw at twice the intended width. A usage graph
+that silently halves its own precision depending on a terminal setting is
+worse than one that never claimed the precision. `braille` delivers sub-cell
+resolution with Narrow glyphs instead, so the capability survives the cut.
+
+The accepted cost is that the default bar has one step per cell, so at width
+10 it cannot tell 91% from 94% — both round to nine cells. The `use` column
+sits immediately beside the bar and carries the exact figure, so the bar is a
+glance value and the number is the answer. Anyone who wants the bar itself to
+resolve further has `braille` and `--bar-width`.
+
+### Why `blocks` uses a `▒` track
+
+`blocks` is the one surviving style with Ambiguous glyphs, because `█` against
+a flat track is the conventional shape for this and worth keeping as the
+default.
+
+Its track is `▒`, not the `░` it originally shipped with, because `█` is
+Ambiguous while `░` is Narrow. That mixed pair made the bar's own display
+width vary with its fill: measured on a wide-ambiguous terminal, a ten-glyph
+bar occupied 10 cells empty, 15 at half and 20 full. `▒` is Ambiguous like
+`█`, so every glyph is the same width and the bar is uniform at any fill —
+doubled under a wide-ambiguous policy, but consistently so, which is what the
+column measurement needs.
 
 ### Resolution and rounding
 
 The partial-glyph arithmetic is generic in the number of partials. With `k`
 partial glyphs the sub-cell divides into `k+1` buckets, and
 `bucket = int(remainder * (k+1))` selects one, with bucket 0 meaning no
-partial glyph. That is backward compatible with the original hardcoded eighths
-(`k=7` gives eight buckets) and it is what keeps `braille` honest: a naive
-implementation would treat any 1% remainder as a half cell.
+partial glyph. `braille` is now the only style with partials, and the
+generalisation is what keeps it honest: the original hardcoded eighths would
+have treated any 1% remainder as a half cell.
 
 Where a style has no partial glyphs it **rounds to the nearest cell** rather
 than truncating. Truncating would make 99% of a ten-cell bar read as 90%,
@@ -445,19 +468,20 @@ bugs.
 
 ### Ambiguous-width glyphs
 
-`█ ▏▎▍▌▋▊▉ ● ·` are all Unicode East-Asian-Width **Ambiguous**. A terminal
-configured to treat ambiguous characters as wide — iTerm2 has the setting, and
-it is common in CJK locales — renders them double-width. So `smooth`, `blocks`,
-`dots` and `vertical` all made the table ragged there.
+`█`, the partial blocks `▏▎▍▌▋▊▉`, `●` and `·` are all Unicode
+East-Asian-Width **Ambiguous**. A terminal configured to treat ambiguous
+characters as wide — iTerm2 has the setting, and it is common in CJK locales —
+renders them double-width, which made the table ragged there.
 
-Worse than simply doubling: a bar's own length *varied with its fill*, because
-`█` is Ambiguous while its `░` track is Narrow. Measured, a ten-glyph `smooth`
-bar occupies 10 cells empty, **17 at 50%**, and 20 full.
+Worse than simply doubling: a bar's own length *varied with its fill* wherever
+a style mixed width classes, as the original `smooth` and `blocks` both did by
+pairing an Ambiguous `█` with a Narrow `░` track. Measured, a ten-glyph
+`smooth` bar occupied 10 cells empty, **17 at 50%**, and 20 full. That is what
+drove `blocks` to a `▒` track and contributed to dropping `smooth` outright.
 
 Counter-intuitively, braille is the safest non-ASCII option: all of
-U+2800–28FF is Narrow, as are `▮▯`, `▪▫`, `◼◻` and `◉◌`. So `braille`, `pips`,
-`squares`, `rings` and the two ASCII styles are exact under either policy, and
-they are what to reach for on a wide-ambiguous terminal.
+U+2800–28FF is Narrow, as are `▮▯`, `▪▫`, `◼◻` and `◉◌`. So every style except
+`blocks` is exact-width under either policy.
 
 ### Decomposed Unicode
 
