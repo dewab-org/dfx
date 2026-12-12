@@ -57,10 +57,14 @@ how full the filesystem is.
 
 ## Status
 
-v0.3 in progress. Mount enumeration, the visibility rules, container
-collapsing, snapshot filtering, units, plain/ANSI/POSIX/JSON output, the config
-file, theming, the usage graph, column modifiers and the filter expression
-language are implemented and tested.
+v0.3, the first tagged release. Mount enumeration, the visibility rules,
+container collapsing, snapshot filtering, units, plain/ANSI/POSIX/JSON output,
+the config file, theming, the usage graph, column modifiers and the filter
+expression language are implemented and tested.
+
+Next up are selectable output layouts, `--sort`, grep-style exit codes and
+columns that narrow rather than wrap; see the
+[open issues](https://github.com/dewab-org/dfx/issues).
 
 ## Usage
 
