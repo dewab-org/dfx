@@ -736,7 +736,7 @@ nonsense silently.
 
 ## Output layouts
 
-`--layout airy|box` selects the shape of human-readable output. `-P` and
+`--layout airy|box|compact|group` selects the shape of human-readable output. `-P` and
 `--json` are deliberately outside it: their shape is a contract with whatever
 parses them, so no layout may touch it, and there is a test asserting a layout
 cannot reach them.
@@ -777,6 +777,58 @@ still says the same thing.
 
 The practical test is `dfx | cat`. If two rows that mean different things look
 the same, the design is wrong, not the terminal.
+
+### `compact`: one line per filesystem
+
+No header, one line each: percentage, bar, available space and the word
+`free`, then the mount point.
+
+```text
+ 10% █▒▒▒▒▒▒▒▒▒  120Gi free  /
+ 75% ████████▒▒  470Gi free  /Volumes/2tb_T5
+```
+
+It answers "is anything full?" and nothing else, which is the right question
+for a glance in a shell prompt or a tmux pane. The mount point goes last
+because it is the only variable-width field, so nothing after it needs
+padding. It is the real mount point: an earlier mockup showed `2tb_T5`, but
+that was the mock script stripping `/Volumes/`, and dfx does not shorten what
+it prints. `--total` appends a `total` line, since every row is a peer in one
+flat list.
+
+### `group`: sections keyed by device
+
+A rule line per device, then its filesystems indented three spaces: mount
+point, bar, percentage, `<avail> free of <size>`.
+
+```text
+── disk3 ───────────────────────────────────────────────────
+   /                █▒▒▒▒▒▒▒▒▒  10%  414Gi free of 460Gi
+```
+
+Groups appear in the order their first row does and rows keep their input
+order inside a group; both are held in slices, so output never depends on map
+iteration. The heading is the basename of a `/dev/` source (`/dev/disk3` is
+`disk3`). Any other source is used whole, because a network source such as
+`//user@host/share` has a basename, `share`, that drops the host and would
+mislabel the group. The rule is a fixed 60 cells, not the terminal width: dfx
+does not query the terminal, and output should not change when piped. Its glyph
+follows the box style, so under a wide ambiguous-width policy it falls back to
+ASCII for the reason given under Frame style.
+
+Honestly: `group` is most useful with `--no-collapse`, or on a Linux host with
+several volumes on one device. With APFS collapsing on, a Mac typically yields
+one row per group, and the grouping is pure overhead. Even with
+`--no-collapse` the groups are per slice (`disk3s1`, `disk3s5`), not per
+container, since the heading comes from the source and not from the container
+name. `--total` is ignored here: a grand total under device sections would
+read as the last device's own figure, and a per-group total would repeat the
+only row in the common case.
+
+Both layouts have a fixed shape, so like `-P` they ignore `--columns` rather
+than rejecting it. `--no-bar` works by dropping the bar column, so it does not
+hide the bar here either; `--bar-style` and `--bar-width` are honoured. Colour
+reinforces and never carries, as everywhere: they are tested with colour off.
 
 ### Why the default column set changed with it
 

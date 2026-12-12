@@ -24,6 +24,10 @@ const (
 	LayoutAiry Layout = "airy"
 	// LayoutBox draws the full box-drawing frame.
 	LayoutBox Layout = "box"
+	// LayoutCompact is one line per filesystem with no header.
+	LayoutCompact Layout = "compact"
+	// LayoutGroup sections the rows by the device they live on.
+	LayoutGroup Layout = "group"
 )
 
 // DefaultLayout is airy. The frame costs four columns of width and draws the
@@ -32,8 +36,10 @@ const (
 const DefaultLayout = LayoutAiry
 
 var layoutNames = map[Layout]bool{
-	LayoutAiry: true,
-	LayoutBox:  true,
+	LayoutAiry:    true,
+	LayoutBox:     true,
+	LayoutCompact: true,
+	LayoutGroup:   true,
 }
 
 // ParseLayout resolves a layout name. The empty string means "not chosen" and
@@ -77,6 +83,10 @@ func Render(w io.Writer, mounts []mountinfo.Mount, opts Options) error {
 	switch opts.layout() {
 	case LayoutBox:
 		return Table(w, mounts, opts)
+	case LayoutCompact:
+		return Compact(w, mounts, opts)
+	case LayoutGroup:
+		return Group(w, mounts, opts)
 	default:
 		return Airy(w, mounts, opts)
 	}

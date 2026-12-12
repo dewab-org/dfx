@@ -377,22 +377,30 @@ func buildRowsWith(mounts []mountinfo.Mount, cols []Column, opts Options) []row 
 	return rows
 }
 
-// totalRow sums the displayed filesystems. Sizes are summed; percentages are
-// recomputed from the sums rather than averaged.
-func totalRow(mounts []mountinfo.Mount, cols []Column, opts Options) row {
+// totalMount sums the displayed filesystems into one synthetic mount, labelled
+// "total" in both identifying fields.
+//
+// Labelled in both, because either one may be the only one on screen: the
+// default set shows the mount point and not the device, --columns can show
+// either or both, and a total row whose leading cell is "-" is just a mystery
+// row of numbers.
+func totalMount(mounts []mountinfo.Mount) mountinfo.Mount {
 	var sum mountinfo.Mount
 	for _, m := range mounts {
 		sum.Total += m.Total
 		sum.Used += m.Used
 		sum.Free += m.Free
 	}
-	// Labelled in both identifying columns, because either one may be the
-	// only one on screen: the default set shows the mount point and not the
-	// device, --columns can show either or both, and a total row whose
-	// leading cell is "-" is just a mystery row of numbers.
 	sum.Source = "total"
 	sum.MountPoint = "total"
 	sum.FSType = "-"
+	return sum
+}
+
+// totalRow sums the displayed filesystems. Sizes are summed; percentages are
+// recomputed from the sums rather than averaged.
+func totalRow(mounts []mountinfo.Mount, cols []Column, opts Options) row {
+	sum := totalMount(mounts)
 
 	cells := make([]string, len(cols))
 	for i, c := range cols {

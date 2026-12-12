@@ -83,6 +83,8 @@ dfx --only-snapshots     # just APFS/ZFS snapshots
 dfx -T noapfs            # exclude a filesystem type
 dfx -i                   # add inode columns
 dfx --layout box         # the framed table
+dfx --layout compact     # one line per filesystem, no header
+dfx --layout group       # rows sectioned by device
 dfx --plain              # no frame and no colour, for pipes and scripts
 dfx --no-bar             # hide the usage graph
 dfx --bar-style braille  # seven styles; see "Usage graph" below

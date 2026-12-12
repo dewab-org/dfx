@@ -565,9 +565,28 @@ func TestUnknownLayoutIsRejectedByTheFlag(t *testing.T) {
 	if err == nil {
 		t.Fatal("want an error for an unknown layout")
 	}
-	for _, want := range []string{"nope", "airy", "box"} {
+	for _, want := range []string{"nope", "airy", "box", "compact", "group"} {
 		if !strings.Contains(err.Error()+errOut, want) {
 			t.Errorf("error does not mention %q: %v %s", want, err, errOut)
+		}
+	}
+}
+
+func TestCompactAndGroupLayoutsAreReachable(t *testing.T) {
+	for _, tc := range []struct {
+		layout string
+		check  func(out string) bool
+	}{
+		// Compact has no header and says "free"; group has rule lines.
+		{"compact", func(o string) bool { return strings.Contains(o, " free ") && !strings.Contains(o, "MOUNTED ON") }},
+		{"group", func(o string) bool { return strings.Contains(o, "── ") && strings.Contains(o, " free of ") }},
+	} {
+		out, _, err := execute(t, "--layout", tc.layout, "--color", "never", "--no-collapse")
+		if err != nil {
+			t.Fatalf("--layout %s: %v", tc.layout, err)
+		}
+		if !tc.check(out) {
+			t.Errorf("--layout %s did not produce its shape:\n%s", tc.layout, out)
 		}
 	}
 }
@@ -577,6 +596,8 @@ func TestPosixAndJSONIgnoreTheLayout(t *testing.T) {
 	for _, args := range [][]string{
 		{"-P", "--layout", "box"},
 		{"--json", "--layout", "box"},
+		{"-P", "--layout", "compact"},
+		{"--json", "--layout", "group"},
 	} {
 		out, _, err := execute(t, args...)
 		if err != nil {
