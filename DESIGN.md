@@ -916,11 +916,62 @@ failing on a column one of them does not show.
 
 ## No TUI
 
-Strictly one-shot output. `gdu` and `ncdu` already own interactive browsing and
-do it better than a side quest would.
+No interactive browsing: no keys, no navigation, no panes. `gdu` and `ncdu`
+already own that and do it better than a side quest would.
 
-This also rules out `--watch`, which is the same mistake in smaller clothing:
-`watch dfx` already exists.
+### --watch, and why this section used to rule it out
+
+This section said `--watch` was "the same mistake in smaller clothing: `watch
+dfx` already exists". That was wrong on both halves, and `-w/--watch` now
+ships.
+
+**`watch dfx` does not already exist on macOS.** There is no `watch(1)` in the
+base system. The one on this machine is at `/opt/homebrew/bin/watch`, from a
+Homebrew package. For a tool whose entire reason to exist is that macOS gets
+APFS figures wrong, telling a Mac user to install a GNU utility before they can
+see a figure twice is a poor answer.
+
+**And it would not have worked plainly even where it exists.** `watch` runs its
+command with stdout on a pipe, so dfx's automatic colour detection correctly
+turns colour off, and `watch` strips escapes anyway unless given `-c`. The
+incantation that actually works is `watch -c dfx --color always`, which is
+three separate things to know.
+
+Built in, it is also simply better. Each pass renders into a buffer and reaches
+the terminal in one write, so a half-drawn table is never visible and there is
+no flicker from clearing before drawing; the erase happens after the frame, not
+before it. Nothing is spent on a banner. Colour is resolved once against the
+real terminal before the loop starts, because each frame is rendered into a
+buffer and a buffer is not a terminal -- deciding per frame would silently
+drop colour for the whole session.
+
+The principle this section is really about survives intact: **watch mode takes
+no input.** It draws and sleeps. There is no key handling, nothing to navigate
+and no state, so it is not the first step toward a TUI; adding one would still
+be the mistake this section warns about.
+
+The guard rails:
+
+- It requires a terminal. Without the alternate screen every pass would
+  append, so a few minutes of watching a redirected dfx would produce a file
+  of near-identical tables.
+- `--json` and `-P` are refused. Both are formats for programs, and neither
+  gains anything from being redrawn over itself.
+- `--interval` has a 100ms floor. Every pass stats every mount and a network
+  mount can block, so a shorter interval would queue calls faster than they
+  return, to produce figures nobody can read at that rate.
+- `--interval` without `--watch` is an error, not a no-op, so nobody is left
+  believing they changed something.
+- An error ends the loop. A path that has stopped resolving is worth being
+  told about, and a message that reappears under a redrawn table every two
+  seconds is not a way of telling anyone.
+- The alternate screen and the cursor are restored unconditionally on the way
+  out, interrupt included. Leaving a terminal with a hidden cursor is the kind
+  of mess that outlives the process and needs `reset`.
+
+An interrupt exits 0: ending the view is what the user asked for, not a
+failure. Worth revisiting alongside the exit-code work, where a shell may want
+to tell an interrupted run from a finished one.
 
 ## Configuration
 

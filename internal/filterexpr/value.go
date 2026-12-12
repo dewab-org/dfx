@@ -112,12 +112,27 @@ func parseFraction(s string) (float64, error) {
 	if !ok || rest != "" {
 		return 0, fmt.Errorf("%q is not a fraction: expected a percentage such as 90%% or a fraction such as 0.9", s)
 	}
+	one := big.NewRat(1, 1)
 	r, _ := new(big.Rat).SetString(num)
 	if pct {
 		r.Quo(r, big.NewRat(100, 1))
-	} else if r.Cmp(big.NewRat(1, 1)) > 0 {
+	} else if r.Cmp(one) > 0 {
 		as := new(big.Rat).Quo(r, big.NewRat(100, 1))
 		return 0, fmt.Errorf("%q is a bare number above 1, which is ambiguous: write %s%% or %s", s, num, formatRat(as))
+	}
+
+	// Above 100% is rejected rather than run. Every fraction field is a
+	// capacity, which cannot exceed 100%, so `use > 150%` can never match --
+	// and silently printing nothing looks exactly like a disk that is simply
+	// not that full. The empty table is the wrong answer to give: it reads as
+	// a fact about the machine when it is a fact about the expression.
+	//
+	// 100% itself is kept: a full disk is real, and `use >= 100%` is a
+	// reasonable thing to ask. Only the values no capacity can reach go.
+	// Only the percentage form reaches here, the bare-number path above
+	// having already rejected anything over 1.
+	if r.Cmp(one) > 0 {
+		return 0, fmt.Errorf("%q is above 100%%: a capacity cannot exceed 100%%, so this matches nothing", s)
 	}
 	f, _ := r.Float64() // nearest float64, identical to ParseFloat of the decimal
 	return f, nil

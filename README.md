@@ -86,6 +86,8 @@ dfx --layout box         # the framed table
 dfx --layout compact     # one line per filesystem, no header
 dfx --layout group       # rows sectioned by device
 dfx --plain              # no frame and no colour, for plain terminals
+dfx -w                   # re-render every 2s until interrupted
+dfx -w --interval 10s    # at your own interval
 dfx --no-bar             # hide the usage graph
 dfx --bar-style braille  # seven styles; see "Usage graph" below
 dfx --theme catppuccin-mocha
