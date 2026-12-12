@@ -93,6 +93,9 @@ func applyConfig(f *flags, fs *pflag.FlagSet, cfg config.Config) {
 	if len(ft.FSTypes) > 0 && !set("fstype") {
 		f.fsTypes = ft.FSTypes
 	}
+	if ft.Expr != nil && !set("filter") {
+		f.filter = *ft.Expr
+	}
 	if ft.Snapshots != nil && !set("snapshots") && !set("only-snapshots") {
 		switch *ft.Snapshots {
 		case "show":

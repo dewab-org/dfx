@@ -10,6 +10,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/dewab-org/dfx/internal/filterexpr"
 	"github.com/dewab-org/dfx/internal/render"
 	"github.com/dewab-org/dfx/internal/textwidth"
 )
@@ -60,6 +61,7 @@ type Filters struct {
 	Remote    *bool    `toml:"remote"`
 	FSTypes   []string `toml:"fstypes"`
 	Snapshots *string  `toml:"snapshots"`
+	Expr      *string  `toml:"expr"`
 }
 
 // Theme is a user-defined palette. Roles match the built-in themes, so a
@@ -192,6 +194,13 @@ func (c Config) Validate() error {
 		// did not pass.
 		if _, err := render.ParseColumns(strings.Join(cols, ","), nil); err != nil {
 			return fmt.Errorf("defaults.columns: %w", err)
+		}
+	}
+	if e := c.Filters.Expr; e != nil && *e != "" {
+		// Validated at load so a broken expression names itself and the file,
+		// rather than surfacing as a complaint about a --filter nobody typed.
+		if _, err := filterexpr.Parse(*e); err != nil {
+			return fmt.Errorf("filters.expr: %w", err)
 		}
 	}
 	if st := c.Defaults.BarStyle; st != nil {

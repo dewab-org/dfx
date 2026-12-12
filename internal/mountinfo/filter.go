@@ -82,9 +82,10 @@ func Filter(mounts []Mount, opts Options) []Mount {
 	}
 
 	collapse := shouldCollapse(opts) && goos == "darwin"
+	explicit := len(opts.Paths) > 0
 
 	var kept []Mount
-	if len(opts.Paths) > 0 {
+	if explicit {
 		kept = selectExplicit(mounts, opts, goos, collapse)
 	} else {
 		kept = make([]Mount, 0, len(mounts))
@@ -97,6 +98,32 @@ func Filter(mounts []Mount, opts Options) []Mount {
 
 	if collapse {
 		kept = collapseContainers(kept)
+	}
+
+	// The predicate is applied AFTER collapsing, so that every row shown
+	// satisfies it.
+	//
+	// Applied before, a container row surfaced whenever any one of its
+	// volumes matched and then displayed the container's own aggregate:
+	// `-f 'use < 10%'` reported / at 74% full, because the boot volume alone
+	// is 10% and collapsing then replaced it with the container total. A
+	// filter whose output does not satisfy the filter is worse than no
+	// filter.
+	//
+	// The suppression-lift rule still runs before collapsing, in visible():
+	// it decides which filesystems exist, which is a separate question from
+	// which rows match.
+	//
+	// Explicit path operands are exempt, keeping the rule that naming a
+	// filesystem outranks describing one.
+	if opts.Expr != nil && !explicit {
+		matched := kept[:0]
+		for _, m := range kept {
+			if opts.Expr.Match(m) {
+				matched = append(matched, m)
+			}
+		}
+		kept = matched
 	}
 
 	sort.SliceStable(kept, func(i, j int) bool {
@@ -199,9 +226,6 @@ func visible(m Mount, opts Options, goos string) bool {
 		return false
 	}
 	if !matchesTypes(m.FSType, opts.Types) {
-		return false
-	}
-	if opts.Expr != nil && !opts.Expr.Match(m) {
 		return false
 	}
 	return true

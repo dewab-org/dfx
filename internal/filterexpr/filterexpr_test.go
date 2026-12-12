@@ -376,11 +376,51 @@ func TestFractionErrors(t *testing.T) {
 
 func TestCountErrors(t *testing.T) {
 	for _, tt := range []struct{ expr, want string }{
+		// A bare fractional count is not a number of inodes. 1.5M is fine
+		// because it divides into whole inodes; 1.5 does not, and truncating
+		// it to 1 would accept nonsense silently.
 		{"inodes > 1.5", `"1.5"`},
-		{"inodes > 1M", `"1M"`}, // counts take no unit suffix
+		// 0.5k is 500 and fine; 1.0005k is 1000.5 and is not.
+		{"inodes > 1.0005k", `"1.0005k"`},
 		{"iused > x", `"x"`},
+		{"inodes > 1Zi", `"Zi"`},
 	} {
 		wantErr(t, tt.expr, tt.want)
+	}
+}
+
+// TestCountTakesUnitSuffixes covers the one suffix rule for every numeric
+// field. APFS reports inode totals in the hundreds of millions, so a count
+// that rejected `1M` would be a gratuitous surprise.
+func TestCountTakesUnitSuffixes(t *testing.T) {
+	m := mountinfo.Mount{
+		Source: "/dev/disk3s5", MountPoint: "/", FSType: "apfs",
+		Total: 1 << 40, Free: 1 << 39, Used: 1 << 39,
+		InodesTotal: 388077051, InodesFree: 387590240, InodesUsed: 486811,
+	}
+	for _, tt := range []struct {
+		expr string
+		want bool
+	}{
+		{"inodes > 1M", true},        // 388M > 1,000,000
+		{"inodes > 400M", false},     // 388M < 400,000,000
+		{"iused < 1M", true},         // 486,811 < 1,000,000
+		{"iused > 486810", true},     // plain integers still work
+		{"inodes > 1.5M", true},      // fractional with a unit divides whole
+		{"iused > 0.5k", true},       // 0.5k is 500 whole inodes
+		{"ifree > 387M", true},       //
+		{"inodes = 388077051", true}, // exact
+		// k is 1000 and Ki is 1024, as everywhere else.
+		{"iused > 486 & iused < 487k", true},
+	} {
+		e, err := Parse(tt.expr)
+		if err != nil {
+			t.Errorf("Parse(%q): %v", tt.expr, err)
+			continue
+		}
+		if got := e.Match(m); got != tt.want {
+			t.Errorf("%q matched = %v, want %v", tt.expr, got, tt.want)
+		}
 	}
 }
 

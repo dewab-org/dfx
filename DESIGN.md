@@ -291,7 +291,7 @@ a filesystem already listed. There is no container indirection to collapse.
   duf got wrong and the arithmetic duf and dysk got wrong.
 - **v0.2** — config file, theming, the usage graph, and column modifiers.
   Neither `duf` nor `dysk` has a config file at all.
-- **v0.3** — filter expression language.
+- **v0.3** — filter expression language. `-f`, plus `filters.expr` in config.
 - **Tabled** — disk technology detection. See below.
 
 ## Disk technology detection — tabled
@@ -638,10 +638,9 @@ exist.
 wins outright: `dfx -f 'size > 1T' /` reports `/` whatever its size, because
 naming a filesystem is a stronger request than describing one.
 
-### The convenience flags desugar into this
+### The convenience flags are equivalent to expressions
 
-Every existing filter flag becomes a conjunct of the same predicate, which is
-the point of building this rather than bolting on another flag:
+Every existing filter flag has an exact expression equivalent:
 
 | flag | desugars to |
 | --- | --- |
@@ -658,8 +657,36 @@ already a thing the rule above can express. The three `SnapshotMode` values
 map onto it exactly — hide is suppression on, show is suppression lifted, only
 is suppression lifted plus the `snapshot` conjunct.
 
+The flags are **not** implemented by desugaring into the parser. They remain
+`Options.LocalOnly`, `Options.Types` and friends, which are the programmatic
+API and are independently tested; routing them through the parser would be a
+risky refactor for no behavioural gain. What that risks is drift — `local`
+meaning one thing in `filterexpr` and another in `mountinfo` — so the
+equivalence above is asserted by a test that runs each flag and its expression
+and compares the output. That is cheaper than the refactor and catches the
+same bug.
+
 Flags and `-f` compose with AND, consistent with `--all --type apfs` already
 filtering.
+
+### The predicate runs after container collapsing
+
+Order: default visibility, then collapsing, then the predicate.
+
+The predicate must come last so that **every row shown satisfies it**. It was
+originally applied inside `visible()`, before collapsing, and that was wrong in
+a way that only shows up on APFS: a container row surfaced whenever any one of
+its volumes matched, and then displayed the container's own aggregate.
+Measured, `-f 'use < 10%'` reported `/` at 74% full, because the boot volume
+alone is 10%, it matched, and collapsing replaced it with the container total.
+A filter whose output does not satisfy the filter is worse than no filter.
+
+The suppression-lift rule still runs first, in `visible()`. Which filesystems
+exist is a separate question from which rows match, and only the former can
+affect collapsing.
+
+A useful consequence: a predicate and its negation partition the default
+listing exactly, which there is a test for.
 
 ### Package boundary
 
@@ -676,6 +703,15 @@ type Matcher interface {
 
 `Fields` is what the suppression-lift rule consults, which is why it is part
 of the interface rather than an implementation detail.
+
+### Numeric suffixes are the same everywhere
+
+Inode counts take the same unit suffixes sizes do, so `inodes > 1M` works.
+APFS reports inode totals in the hundreds of millions, which makes `1M` the
+natural thing to type; rejecting it would be an exception to look up for no
+reason. A count must still come out whole — `1.5M` is 1500000 and fine, a bare
+`1.5` is not a number of inodes at all, and truncating it to 1 would accept
+nonsense silently.
 
 ## Column selection
 

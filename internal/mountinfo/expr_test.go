@@ -224,3 +224,76 @@ func TestSuppressingFieldNamesMatchFilterFields(t *testing.T) {
 		}
 	}
 }
+
+// TestExprIsAppliedAfterCollapsing is the regression test for a filter whose
+// output did not satisfy the filter.
+//
+// The predicate used to run inside visible(), before container collapsing, so
+// a container row surfaced whenever any ONE of its volumes matched and then
+// displayed the container's own aggregate. Measured on a real machine,
+// `-f 'use < 10%'` reported / at 74% full: the boot volume alone is 10%, it
+// matched, and collapsing then replaced it with the container total.
+func TestExprIsAppliedAfterCollapsing(t *testing.T) {
+	// Two volumes of one container: one nearly empty, one nearly full. The
+	// collapsed row is nearly full, so a "use < 20%" filter must reject it
+	// even though a member volume would pass.
+	mounts := []Mount{
+		{
+			Source: "/dev/disk3s1s1", MountPoint: "/", FSType: "apfs",
+			// Capacity is Used/(Used+Free): 10/110, about 9%.
+			Total: 1000, Free: 100, Used: 10,
+			Local: true, Root: true, Container: "disk3",
+		},
+		{
+			Source: "/dev/disk3s5", MountPoint: "/System/Volumes/Data", FSType: "apfs",
+			// 850/950, about 89%. Collapsed, the container sums the members'
+			// used space against the container-wide free space: 860/960.
+			Total: 1000, Free: 100, Used: 850,
+			Local: true, Hidden: true, Container: "disk3",
+		},
+	}
+
+	lowUse := fakeMatcher{
+		fields: []string{"use"},
+		match: func(m Mount) bool {
+			return m.Used+m.Free > 0 && m.Capacity() < 0.20
+		},
+	}
+
+	// Collapsed: the single container row is ~90% used, so nothing matches.
+	got := Filter(mounts, Options{GOOS: "darwin", Collapse: doCollapse(), Expr: lowUse})
+	for _, m := range got {
+		t.Errorf("collapsed row %s kept at %.0f%% use despite a use<20%% filter",
+			m.MountPoint, m.Capacity()*100)
+	}
+
+	// Uncollapsed, the nearly empty boot volume does match, which is what
+	// makes the collapsed case above a real distinction rather than a
+	// filter that simply rejects everything.
+	got = Filter(mounts, Options{GOOS: "darwin", Collapse: noCollapse(), Expr: lowUse})
+	if len(got) != 1 || got[0].MountPoint != "/" {
+		t.Errorf("--no-collapse: got %v, want just /", mountPoints(got))
+	}
+}
+
+// TestExprPartitionsTheDefaultListing checks a predicate and its negation
+// between them account for every row the default listing shows, which is the
+// property that makes a filter trustworthy.
+func TestExprPartitionsTheDefaultListing(t *testing.T) {
+	base := Options{GOOS: "darwin", Collapse: doCollapse()}
+	all := Filter(darwinFixture(), base)
+
+	half := func(want bool) []Mount {
+		opts := base
+		opts.Expr = fakeMatcher{
+			fields: []string{"local"},
+			match:  func(m Mount) bool { return m.Local == want },
+		}
+		return Filter(darwinFixture(), opts)
+	}
+
+	if got := len(half(true)) + len(half(false)); got != len(all) {
+		t.Errorf("local and !local cover %d rows, but the default listing has %d",
+			got, len(all))
+	}
+}

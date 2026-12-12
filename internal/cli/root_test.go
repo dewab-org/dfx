@@ -419,3 +419,84 @@ func TestMissingPathOperandFails(t *testing.T) {
 		t.Errorf("dfx <missing> <dir>: want 1 row, got %d:\n%s", len(rows), out)
 	}
 }
+
+// TestFlagsAreEquivalentToExpressions pins the equivalences DESIGN.md claims
+// between the convenience flags and the filter language.
+//
+// The flags and the expression language are separate implementations on
+// purpose: Options.LocalOnly and friends are the programmatic API and are
+// independently tested, and routing them through the parser would be a risky
+// refactor for no behavioural gain. The risk that buys is drift — "local"
+// meaning one thing in filterexpr and another in mountinfo — so the
+// equivalence is asserted here instead, which is cheaper and catches the same
+// bug.
+func TestFlagsAreEquivalentToExpressions(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		flag []string
+		expr []string
+	}{
+		{"local", []string{"-l"}, []string{"-f", "local"}},
+		{"remote", []string{"--remote"}, []string{"-f", "remote"}},
+		{"type include", []string{"-T", "apfs"}, []string{"-f", "type = apfs"}},
+		{"type exclude", []string{"-T", "noapfs"}, []string{"-f", "!(type = apfs)"}},
+		{"only snapshots", []string{"--only-snapshots"}, []string{"-f", "snapshot"}},
+		{
+			"include and exclude together",
+			[]string{"-T", "apfs", "-T", "nosmbfs"},
+			[]string{"-f", "type = apfs & !(type = smbfs)"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// -P so the comparison is over a stable, unstyled row set.
+			viaFlag, _, err := execute(t, append([]string{"-P"}, tc.flag...)...)
+			if err != nil {
+				t.Fatalf("dfx -P %v: %v", tc.flag, err)
+			}
+			viaExpr, _, err := execute(t, append([]string{"-P"}, tc.expr...)...)
+			if err != nil {
+				t.Fatalf("dfx -P %v: %v", tc.expr, err)
+			}
+			if viaFlag != viaExpr {
+				t.Errorf("%v and %v disagree:\n flag:\n%s\n expr:\n%s",
+					tc.flag, tc.expr, viaFlag, viaExpr)
+			}
+		})
+	}
+}
+
+// TestFilterComposesWithFlags checks -f is ANDed with the flags rather than
+// replacing them, which is the same rule --all --type apfs already follows.
+func TestFilterComposesWithFlags(t *testing.T) {
+	both, _, err := execute(t, "-P", "-l", "-f", "remote")
+	if err != nil {
+		t.Fatalf("dfx -P -l -f remote: %v", err)
+	}
+	// Local and remote are disjoint, so the conjunction is empty. An empty
+	// result rather than one of the two proves they compose.
+	if rows := dataRows(both); len(rows) != 0 {
+		t.Errorf("-l with -f remote returned %d rows, want 0:\n%s", len(rows), both)
+	}
+}
+
+// TestFilterErrorsNameTheProblem keeps the parser's diagnostics reachable from
+// the command line, since an expression language with vague errors is worse
+// than no expression language.
+func TestFilterErrorsNameTheProblem(t *testing.T) {
+	for _, tc := range []struct{ expr, want string }{
+		{"use > 90", "90%"},           // the ambiguous bare number
+		{"type > apfs", "string"},     // operator/type mismatch
+		{"nope = 1", "unknown field"}, // typo
+		{"local &", "offset"},         // trailing operator
+		{"(local", "offset"},          // unbalanced paren
+	} {
+		_, _, err := execute(t, "-f", tc.expr)
+		if err == nil {
+			t.Errorf("dfx -f %q: want an error", tc.expr)
+			continue
+		}
+		if !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("dfx -f %q: error %q does not mention %q", tc.expr, err, tc.want)
+		}
+	}
+}

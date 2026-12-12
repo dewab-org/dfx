@@ -57,10 +57,10 @@ how full the filesystem is.
 
 ## Status
 
-v0.2 in progress. Mount enumeration, the visibility rules, container
+v0.3 in progress. Mount enumeration, the visibility rules, container
 collapsing, snapshot filtering, units, plain/ANSI/POSIX/JSON output, the config
-file, theming, the usage graph and column modifiers are implemented and tested.
-The filter expression language lands in v0.3.
+file, theming, the usage graph, column modifiers and the filter expression
+language are implemented and tested.
 
 ## Usage
 
@@ -80,6 +80,41 @@ dfx --theme catppuccin-mocha
 dfx --json               # machine-readable
 dfx -P                   # POSIX output for parsers
 ```
+
+### Filtering
+
+```sh
+dfx -f 'local & use > 90%'      # local disks nearly full
+dfx -f local,use'>'90%          # same, no quotes needed
+dfx -f 'type = apfs | type = hfs'
+dfx -f 'mount ~ volumes'        # case-insensitive substring
+dfx -f 'size > 1T & avail < 100G'
+dfx -f snapshot                 # snapshots, hidden by default
+dfx -f 'inodes > 1M'
+```
+
+Fields are the column names (`size`, `used`, `avail`, `use`, `inodes`,
+`iused`, `ifree`, `iuse`, `source`, `type`, `mount`, `container`) plus the
+flags `local`, `remote`, `snapshot`, `hidden`, `pseudo`, `bind`, `readonly`
+and `root`.
+
+Combine with `&`, `|`, `!` and parentheses. `,` is a shell-safe synonym for
+`&`, so the common case needs no quoting. Sizes take `k M G T P` (powers of
+1000) or `Ki Mi Gi Ti Pi` (powers of 1024); shares are written `90%` or `0.9`.
+`=` is exact and `~` is a case-insensitive substring.
+
+Two rules worth knowing:
+
+- **Naming a field lifts its suppression.** dfx hides pseudo filesystems,
+  kernel-hidden mounts and snapshots by default, so `-f snapshot` lists
+  snapshots while `-f 'size > 1G'` leaves the default view alone rather than
+  surfacing every large pseudo mount.
+- **Every row shown satisfies the filter.** The predicate is applied after
+  APFS container collapsing, so a container row is judged on the figures it
+  displays, not on whichever volume inside it happened to match.
+
+Set it permanently with `expr` under `[filters]` in config. An explicitly
+named path wins over a filter: `dfx -f 'size > 1T' /` reports `/` regardless.
 
 ### Columns
 
@@ -157,6 +192,7 @@ columns   = ["source", "type", "size", "used", "avail", "use", "bar", "mount"]
 [filters]
 fstypes   = ["noautofs"]
 snapshots = "hide"
+expr      = "local & use > 10%"
 
 [theme.mine]
 header  = "bold #cba6f7"

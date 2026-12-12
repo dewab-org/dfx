@@ -50,16 +50,10 @@ func splitNumber(s string) (num, rest string, ok bool) {
 // parseSize parses a byte count such as 1024, 1k, 1Ki or 1.5T. The arithmetic
 // is exact (big.Rat), so 1.5T is 1500000000000 and not a float approximation.
 func parseSize(s string) (uint64, error) {
-	num, suffix, ok := splitNumber(s)
-	if !ok {
-		return 0, fmt.Errorf("%q is not a size: expected a number with an optional unit, such as 1024, 500M, 1.5T or 1Ki", s)
+	r, err := scaledRat(s, "size")
+	if err != nil {
+		return 0, err
 	}
-	scale, ok := unitScale[suffix]
-	if !ok {
-		return 0, fmt.Errorf("unknown size unit %q in %q: expected k M G T P (powers of 1000) or Ki Mi Gi Ti Pi (powers of 1024)", suffix, s)
-	}
-	r, _ := new(big.Rat).SetString(num)
-	r.Mul(r, new(big.Rat).SetUint64(scale))
 	n := new(big.Int).Quo(r.Num(), r.Denom()) // truncate toward zero
 	if !n.IsUint64() {
 		return 0, fmt.Errorf("size %q is too large", s)
@@ -67,13 +61,47 @@ func parseSize(s string) (uint64, error) {
 	return n.Uint64(), nil
 }
 
-// parseCount parses an inode count: a plain non-negative integer.
-func parseCount(s string) (uint64, error) {
-	n, err := strconv.ParseUint(s, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("%q is not a count: expected a whole number such as 1000000", s)
+// scaledRat parses a number with an optional unit suffix into an exact
+// rational, so 1.5T is 1500000000000 rather than a float approximation. The
+// kind names the quantity for error messages.
+func scaledRat(s, kind string) (*big.Rat, error) {
+	num, suffix, ok := splitNumber(s)
+	if !ok {
+		return nil, fmt.Errorf("%q is not a %s: expected a number with an optional unit, such as 1024, 500M, 1.5T or 1Ki", s, kind)
 	}
-	return n, nil
+	scale, ok := unitScale[suffix]
+	if !ok {
+		return nil, fmt.Errorf("unknown unit %q in %q: expected k M G T P (powers of 1000) or Ki Mi Gi Ti Pi (powers of 1024)", suffix, s)
+	}
+	r, _ := new(big.Rat).SetString(num)
+	return r.Mul(r, new(big.Rat).SetUint64(scale)), nil
+}
+
+// parseCount parses an inode count, accepting the same unit suffixes a size
+// does.
+//
+// One suffix rule for every numeric field, rather than an exception to look
+// up: APFS reports inode totals in the hundreds of millions, so `inodes > 1M`
+// is the natural thing to type and rejecting it would be a gratuitous
+// surprise. The IEC forms are accepted for consistency even though 1Mi
+// inodes is rarely a quantity anyone means.
+func parseCount(s string) (uint64, error) {
+	r, err := scaledRat(s, "count")
+	if err != nil {
+		return 0, err
+	}
+	// A count must come out whole. 1.5M inodes is 1500000 and fine; a bare
+	// 1.5 is not a number of inodes at all, and truncating it to 1 would
+	// accept nonsense silently. This is the domain rather than an exception
+	// to the suffix rule.
+	if !r.IsInt() {
+		return 0, fmt.Errorf("%q is not a whole number of inodes: %s does not divide into whole inodes", s, s)
+	}
+	n := new(big.Int).Quo(r.Num(), r.Denom())
+	if !n.IsUint64() {
+		return 0, fmt.Errorf("count %q is too large", s)
+	}
+	return n.Uint64(), nil
 }
 
 // parseFraction parses 90% or 0.9 into [0,1]. A bare number above 1 is an

@@ -13,6 +13,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/dewab-org/dfx/internal/config"
+	"github.com/dewab-org/dfx/internal/filterexpr"
 	"github.com/dewab-org/dfx/internal/mountinfo"
 	"github.com/dewab-org/dfx/internal/render"
 	"github.com/dewab-org/dfx/internal/textwidth"
@@ -45,6 +46,7 @@ type flags struct {
 	local         bool
 	remote        bool
 	snapshots     bool
+	filter        string
 	onlySnapshots bool
 	collapse      bool
 	noCollapse    bool
@@ -131,6 +133,7 @@ rules would hide.`),
 	fs.BoolVarP(&f.all, "all", "a", false, "show everything: pseudo filesystems, snapshots, and APFS volumes split out")
 	fs.BoolVarP(&f.local, "local", "l", false, "local filesystems only")
 	fs.BoolVar(&f.remote, "remote", false, "network filesystems only")
+	fs.StringVarP(&f.filter, "filter", "f", "", "filter rows by expression, e.g. 'local & use > 90%'")
 	fs.BoolVar(&f.snapshots, "snapshots", false, "include filesystem snapshots (APFS, ZFS)")
 	fs.BoolVar(&f.onlySnapshots, "only-snapshots", false, "show only filesystem snapshots")
 	fs.BoolVar(&f.collapse, "collapse", false, "merge the volumes of an APFS container into one row (default for human output)")
@@ -356,6 +359,16 @@ func filterOptions(f *flags, args []string) (mountinfo.Options, error) {
 		RemoteOnly: f.remote,
 		Types:      f.fsTypes,
 		Paths:      args,
+	}
+
+	if f.filter != "" {
+		expr, err := filterexpr.Parse(f.filter)
+		if err != nil {
+			// No "--filter:" prefix here: Parse's message already begins
+			// "filter: offset N:", and doubling it reads as a stutter.
+			return mountinfo.Options{}, err
+		}
+		opts.Expr = expr
 	}
 
 	switch {

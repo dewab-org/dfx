@@ -86,6 +86,12 @@ const starterConfig = `# dfx configuration.
 # hide, show or only. Covers APFS and ZFS snapshots.
 # snapshots = "hide"
 
+# A filter expression, applied to every run. Same language as --filter:
+# comparisons over the column names, combined with & | ! and parens, with
+# , as a shell-safe synonym for &. Sizes take k/M/G/T/P or Ki/Mi/Gi/Ti/Pi,
+# shares are written 90% or 0.9.
+# expr = "local & use > 10%"
+
 # A custom theme. Colours accept #rrggbb, #rgb, a terminal colour name
 # (red, bright-black, ...), a 256-colour index 0-255, or "default", each
 # optionally prefixed with bold, dim, italic, underline or reverse.
