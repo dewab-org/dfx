@@ -59,17 +59,22 @@ checksum:
 signs:
   # Keyless cosign over SHA256SUMS, using the workflow's OIDC identity. This
   # needs no stored key and no paid certificate, which is why it is here and
-  # macOS notarization is not: brew-installed files are not quarantined, so
-  # Gatekeeper does not block them, and notarization would buy nothing for a
-  # CLI that is installed rather than downloaded in a browser.
+  # macOS notarization is not: brew-installed formulae are not quarantined,
+  # so Gatekeeper does not block them, and notarization would buy nothing for
+  # a CLI that is installed rather than downloaded in a browser.
+  #
+  # One bundle file, not a separate .sig and .pem. cosign v3 deprecated
+  # --output-signature and --output-certificate and defaults to the new
+  # bundle format, so it refuses to run without --bundle. The bundle holds
+  # everything needed to verify: signature, certificate, and the
+  # transparency log entry.
   - cmd: cosign
     artifacts: checksum
-    certificate: "${artifact}.pem"
     output: true
+    signature: "${artifact}.bundle"
     args:
       - sign-blob
-      - "--output-certificate=${certificate}"
-      - "--output-signature=${signature}"
+      - "--bundle=${signature}"
       - "${artifact}"
       - "--yes"
 
@@ -119,9 +124,11 @@ release:
 
     ```sh
     cosign verify-blob \
-      --certificate SHA256SUMS.pem \
-      --signature SHA256SUMS.sig \
-      --certificate-identity-regexp 'https://github.com/dewab-org/dfx' \
+      --bundle SHA256SUMS.bundle \
+      --certificate-identity-regexp '^https://github\.com/dewab-org/dfx/' \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com \
       SHA256SUMS
     ```
+
+    The identity pattern is anchored on purpose. Unanchored, it would also
+    match a certificate identity that merely contains that URL.

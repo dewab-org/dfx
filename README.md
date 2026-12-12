@@ -268,10 +268,11 @@ completions for bash, zsh and fish.
 
 `SHA256SUMS` is signed with keyless [cosign](https://github.com/sigstore/cosign),
 so there is no key to distribute and nothing to trust but the workflow identity
-that built it:
+that built it. `SHA256SUMS.bundle` carries the signature, the certificate and
+the transparency log entry together:
 
 ```sh
-cosign verify-blob --certificate SHA256SUMS.pem --signature SHA256SUMS.sig --certificate-identity-regexp 'https://github.com/dewab-org/dfx' --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+cosign verify-blob --bundle SHA256SUMS.bundle --certificate-identity-regexp '^https://github\.com/dewab-org/dfx/' --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
 ```
 
 Then check the archive against it:
