@@ -62,14 +62,18 @@ how full the filesystem is.
 
 ## Status
 
-v0.3, the first tagged release. Mount enumeration, the visibility rules,
-container collapsing, snapshot filtering, units, plain/ANSI/POSIX/JSON output,
-the config file, theming, the usage graph, column modifiers and the filter
-expression language are implemented and tested.
+v0.4. Mount enumeration, the visibility rules, container collapsing, snapshot
+filtering, units, four selectable output layouts, POSIX and JSON output, the
+config file, theming, the usage graph, column modifiers, shell completion of
+flag values, `--watch` and the filter expression language are implemented and
+tested.
 
-Next up are selectable output layouts, `--sort`, grep-style exit codes and
-columns that narrow rather than wrap; see the
-[open issues](https://github.com/dewab-org/dfx/issues).
+The default layout changed in v0.4: output is frameless, led by the mount
+point, with the device node and filesystem type available through
+`-o +source,+type`. `--layout box` restores the previous framed table.
+
+Next up are `--sort`, grep-style exit codes and columns that narrow rather
+than wrap; see the [open issues](https://github.com/dewab-org/dfx/issues).
 
 ## Usage
 
