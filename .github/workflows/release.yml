@@ -18,19 +18,44 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Publishing to the Homebrew tap is a cross-repository push, which
-      # GITHUB_TOKEN cannot do. Fail here with a clear message rather than
-      # part-way through a release.
-      - name: Check tap token is present
+      # GITHUB_TOKEN cannot do. Prove the token works BEFORE anything is
+      # published, so a misconfigured secret cannot leave a released version
+      # with no formula pointing at it.
+      #
+      # A presence check alone is not enough. `op read | gh secret set` sets
+      # an empty secret if the read fails, because gh accepts empty stdin,
+      # and a token can also be expired, revoked, or still pending org
+      # approval. `git push --dry-run` contacts the server and checks write
+      # permission for real without changing anything, which covers all of
+      # those. Reading the repo is not a useful check: the tap is public, so
+      # it succeeds for a token with no permissions at all.
+      - name: Check the tap token can write to the tap
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP: dewab-org/homebrew-custom
         run: |
+          set -euo pipefail
           if [ -z "${HOMEBREW_TAP_TOKEN}" ]; then
-            echo "::error::HOMEBREW_TAP_TOKEN is not set. Create a PAT with" \
-                 "contents:write on dewab-org/homebrew-custom and add it as a" \
-                 "repository secret, or remove the brews block from" \
-                 ".goreleaser.yaml to release without updating the tap."
+            echo "::error::HOMEBREW_TAP_TOKEN is empty or unset. Add a" \
+                 "fine-grained PAT with Contents: Read and write on ${TAP}" \
+                 "as a repository secret. Note that a failed" \
+                 "'op read | gh secret set' sets an EMPTY secret, so check" \
+                 "the value actually arrived."
             exit 1
           fi
+          git clone --depth 1 "https://github.com/${TAP}.git" "${RUNNER_TEMP}/tapcheck"
+          cd "${RUNNER_TEMP}/tapcheck"
+          git remote set-url origin \
+            "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${TAP}.git"
+          if ! git push --dry-run origin HEAD:main 2>"${RUNNER_TEMP}/pusherr"; then
+            # The token must never reach the log, and git echoes the remote
+            # URL on failure, so report git's reason without its output.
+            echo "::error::HOMEBREW_TAP_TOKEN cannot push to ${TAP}. It may be" \
+                 "expired, revoked, missing Contents: Read and write, or still" \
+                 "pending organization approval for fine-grained tokens."
+            exit 1
+          fi
+          echo "tap token can write to ${TAP}"
 
       - uses: actions/checkout@v5
         with:
