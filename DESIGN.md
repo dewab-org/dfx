@@ -535,8 +535,17 @@ terminal, which defeats the only reason to write `--color always`.
 
 The consequence is that a pipe keeps the box. That is deliberate: the shape of
 the output should not depend on context the command line does not reveal, and
-`-P`, `--json` and `--plain` are all explicit ways to ask for something a
-program can read.
+`-P` and `--json` are the explicit ways to ask for something a program can
+read.
+
+`--plain` is not one of them. It drops the frame and the escapes for a terminal
+that cannot render them, or for a human paging the output, but it stays a human
+format: the columns are space-padded with the mount point first, so a mount
+point containing a space (`/Volumes/Time Machine`) shifts every field after it
+and `awk '{print $2}'` yields `Machine` rather than a size. It also keeps the
+usage bar unless `--no-bar` is passed. Parsers want `--json`, or `-P` for the
+`df` shape, where POSIX puts `Mounted on` last so the one field that can hold a
+space is recoverable.
 
 ### Known limitation
 

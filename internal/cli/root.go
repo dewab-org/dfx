@@ -126,7 +126,7 @@ rules would hide.`),
 
 	fs.BoolVarP(&f.posix, "posix", "P", false, "POSIX output: fixed columns, 512-byte blocks, no colour, no container collapsing")
 	fs.BoolVar(&f.json, "json", false, "JSON output")
-	fs.BoolVar(&f.plain, "plain", false, "plain columns, no colour or box drawing")
+	fs.BoolVar(&f.plain, "plain", false, "no frame and no colour, for plain terminals; the usage bar stays unless --no-bar")
 
 	fs.StringSliceVarP(&f.fsTypes, "fstype", "T", nil, `filter by filesystem type; a "no" prefix excludes, as in "noapfs"`)
 	fs.StringVarP(&f.columns, "columns", "o", "", "columns to show ("+render.KnownColumns()+")")
