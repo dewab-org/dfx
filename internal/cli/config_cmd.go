@@ -116,7 +116,9 @@ func newConfigCommand(stdout, stderr io.Writer) *cobra.Command {
 		Use:   "config",
 		Short: "Inspect or create the config file",
 		Long: "Inspect or create dfx's config file.\n\n" +
-			"With no subcommand, prints the path dfx would read.",
+			"With no subcommand, prints the path dfx would read, the same as\n" +
+			"'dfx config path'. Use 'show' to print the loaded file and 'init'\n" +
+			"to write a commented starter file.",
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -180,7 +182,14 @@ func configPath(w io.Writer) error {
 
 	// Nothing exists yet, so report where dfx would look first and say so
 	// rather than printing a path that implies a file is there.
-	_, err := fmt.Fprintf(w, "%s (does not exist)\n", paths[0])
+	//
+	// The hint matters: without it this output is a dead end. It tells you a
+	// file is missing and leaves you to guess that dfx can write one, which
+	// is the wrong half of the answer.
+	if _, err := fmt.Fprintf(w, "%s (does not exist)\n", paths[0]); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(w, "run 'dfx config init' to write a starter file")
 	return err
 }
 

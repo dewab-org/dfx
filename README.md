@@ -243,11 +243,59 @@ Two things to know:
 
 ## Install
 
+Homebrew, which also installs the shell completions:
+
+```sh
+brew install dewab-org/custom/dfx
+```
+
+From source:
+
 ```sh
 go install github.com/dewab-org/dfx@latest
 ```
 
-Release binaries (darwin/linux × amd64/arm64) are published per tag.
+Or download a release archive for darwin/linux × amd64/arm64 from the
+[releases page](https://github.com/dewab-org/dfx/releases). Each archive is
+named `dfx_<version>_<os>_<arch>.tar.gz` and contains the binary, the docs and
+completions for bash, zsh and fish.
+
+### Verifying a download
+
+`SHA256SUMS` is signed with keyless [cosign](https://github.com/sigstore/cosign),
+so there is no key to distribute and nothing to trust but the workflow identity
+that built it:
+
+```sh
+cosign verify-blob --certificate SHA256SUMS.pem --signature SHA256SUMS.sig --certificate-identity-regexp 'https://github.com/dewab-org/dfx' --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+```
+
+Then check the archive against it:
+
+```sh
+shasum -a 256 -c SHA256SUMS --ignore-missing
+```
+
+### Shell completions
+
+Homebrew and the release archives both ship them. Installed another way, dfx
+generates its own:
+
+```sh
+dfx completion zsh > "${fpath[1]}/_dfx"
+```
+
+`dfx completion bash` and `dfx completion fish` are also available.
+
+### Configuration
+
+```sh
+dfx config init
+```
+
+writes a fully commented config file, creating the directory if it does not
+exist. `dfx config` prints where it would look, `dfx config show` prints what
+is loaded.
 
 ## Development
 

@@ -1,0 +1,65 @@
+# Tag-triggered release. Builds and publishes only.
+#
+# This repository deliberately has no lint or secret-scanning CI: those run
+# locally at commit time via pre-commit, by standing preference. Do not add
+# them here.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write   # create the release and upload assets
+  id-token: write   # keyless cosign signing via OIDC
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      # Publishing to the Homebrew tap is a cross-repository push, which
+      # GITHUB_TOKEN cannot do. Fail here with a clear message rather than
+      # part-way through a release.
+      - name: Check tap token is present
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "${HOMEBREW_TAP_TOKEN}" ]; then
+            echo "::error::HOMEBREW_TAP_TOKEN is not set. Create a PAT with" \
+                 "contents:write on dewab-org/homebrew-custom and add it as a" \
+                 "repository secret, or remove the brews block from" \
+                 ".goreleaser.yaml to release without updating the tap."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # goreleaser needs full history for the changelog
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # dfx has tests that read the real mount table; they must pass on the
+      # runner before anything is published.
+      - name: Test
+        run: go test ./...
+
+      - name: Verify cross-compilation
+        run: |
+          for p in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
+            GOOS="${p%/*}" GOARCH="${p#*/}" go build -o /dev/null ./... \
+              || { echo "::error::build failed for $p"; exit 1; }
+          done
+
+      - uses: sigstore/cosign-installer@v4
+
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
