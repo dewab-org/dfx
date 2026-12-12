@@ -33,9 +33,12 @@ type flags struct {
 	json  bool
 	plain bool
 
-	fsTypes  []string
-	showType bool
-	columns  string
+	fsTypes []string
+	columns string
+	// baseColumns is the config file's column list, kept apart from the
+	// --columns flag so a modifier spec can resolve against it. Merging the
+	// two would make `-o +type` discard the user's configured list.
+	baseColumns string
 
 	all           bool
 	local         bool
@@ -122,7 +125,6 @@ rules would hide.`),
 	fs.BoolVar(&f.plain, "plain", false, "plain columns, no colour or box drawing")
 
 	fs.StringSliceVarP(&f.fsTypes, "fstype", "T", nil, `filter by filesystem type; a "no" prefix excludes, as in "noapfs"`)
-	fs.BoolVarP(&f.showType, "type", "Y", false, "add the filesystem type column")
 	fs.StringVarP(&f.columns, "columns", "o", "", "columns to show ("+render.KnownColumns()+")")
 
 	fs.BoolVarP(&f.all, "all", "a", false, "show everything: pseudo filesystems, snapshots, and APFS volumes split out")
@@ -352,26 +354,33 @@ func filterOptions(f *flags, args []string) (mountinfo.Options, error) {
 
 // columnsFor resolves the column set.
 //
-// --no-bar, -Y and -i are sugar over the default set, so they are applied
-// first and --columns is then resolved against the result. That makes
+// --no-bar and -i are sugar over the default set, so they are applied first
+// and --columns is then resolved against the result. That makes
 // `dfx -i -o -mount` mean "the usual columns, plus inodes, without the mount
 // point", which is what the modifier syntax is for.
 //
 // An explicit --columns list replaces everything, sugar flags included:
 // explicit means explicit.
 func columnsFor(f *flags) ([]render.Column, error) {
-	base := make([]render.Column, 0, len(render.DefaultColumns)+len(render.InodeColumns))
-	for _, c := range render.DefaultColumns {
+	// A configured column list is the base that modifiers resolve against,
+	// because it is what the user considers their default table. Folding it
+	// into f.columns instead would mean `-o +type` silently reverted to the
+	// shipped defaults, since a flag overwrites the string wholesale.
+	start := render.DefaultColumns
+	if f.baseColumns != "" {
+		parsed, err := render.ParseColumns(f.baseColumns, nil)
+		if err != nil {
+			return nil, fmt.Errorf("config columns: %w", err)
+		}
+		start = parsed
+	}
+
+	base := make([]render.Column, 0, len(start)+len(render.InodeColumns))
+	for _, c := range start {
 		if c == render.ColBar && f.noBar {
 			continue
 		}
 		base = append(base, c)
-	}
-	// The type column is already in the default set, so -Y is normally a
-	// no-op; it still matters against a config-set list that omits it.
-	if f.showType && !containsColumn(base, render.ColType) {
-		withType := []render.Column{base[0], render.ColType}
-		base = append(withType, base[1:]...)
 	}
 	if f.inodes && !f.noInos {
 		base = append(base, render.InodeColumns...)

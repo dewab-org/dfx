@@ -186,6 +186,14 @@ func (c Config) Validate() error {
 			return fmt.Errorf("defaults.color = %q: want auto, always or never", *col)
 		}
 	}
+	if cols := c.Defaults.Columns; len(cols) > 0 {
+		// Validated here so a typo names itself at load, rather than
+		// surfacing later as a confusing complaint about a flag the user
+		// did not pass.
+		if _, err := render.ParseColumns(strings.Join(cols, ","), nil); err != nil {
+			return fmt.Errorf("defaults.columns: %w", err)
+		}
+	}
 	if st := c.Defaults.BarStyle; st != nil {
 		if _, err := render.ParseBarStyle(*st); err != nil {
 			return fmt.Errorf("defaults.bar_style: %w", err)

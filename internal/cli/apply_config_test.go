@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/dewab-org/dfx/internal/config"
 	"github.com/dewab-org/dfx/internal/mountinfo"
+	"github.com/dewab-org/dfx/internal/render"
 )
 
 // withConfig writes a config file and points dfx at it for the test's
@@ -544,5 +546,78 @@ func TestBoxStyleEndToEnd(t *testing.T) {
 	}
 	if !strings.Contains(out, "┌") {
 		t.Errorf("--box-style unicode ignored under wide:\n%s", out)
+	}
+}
+
+// TestColumnModifiersResolveAgainstConfigList guards a bug where the config
+// column list was folded into f.columns, so a --columns modifier spec
+// overwrote it and silently resolved against the shipped defaults instead. A
+// user whose config omits the bar would have had it reappear the moment they
+// typed `-o +type`.
+func TestColumnModifiersResolveAgainstConfigList(t *testing.T) {
+	// No bar and no type, so both a reappearing default and a lost config
+	// entry are visible in the result.
+	const cfg = `
+[defaults]
+columns = ["source", "size", "use", "mount"]
+`
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []render.Column
+	}{
+		{
+			"no flag uses the config list verbatim",
+			nil,
+			[]render.Column{"source", "size", "use", "mount"},
+		},
+		{
+			"an addition appends to the config list, not to the defaults",
+			[]string{"-o", "+type"},
+			[]render.Column{"source", "size", "use", "mount", "type"},
+		},
+		{
+			"a removal applies to the config list",
+			[]string{"-o", "-size"},
+			[]render.Column{"source", "use", "mount"},
+		},
+		{
+			"both modifiers compose against the config list",
+			[]string{"-o", "+flags,-size"},
+			[]render.Column{"source", "use", "mount", "flags"},
+		},
+		{
+			"a bare list still replaces the config list outright",
+			[]string{"-o", "use,mount"},
+			[]render.Column{"use", "mount"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := parsedFlags(t, cfg, tc.args...)
+			got, err := columnsFor(&f)
+			if err != nil {
+				t.Fatalf("columnsFor: %v", err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("columns = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestConfigColumnNamesAreValidatedAtLoad checks that a typo names itself and
+// the file it came from, rather than surfacing later as a complaint about a
+// --columns flag the user never passed.
+func TestConfigColumnNamesAreValidatedAtLoad(t *testing.T) {
+	run := withConfig(t, `
+[defaults]
+columns = ["source", "nope", "mount"]
+`)
+	_, _, err := run()
+	if err == nil {
+		t.Fatal("an unknown config column name was accepted")
+	}
+	if !strings.Contains(err.Error(), "defaults.columns") || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("error does not name the key and the bad value: %v", err)
 	}
 }

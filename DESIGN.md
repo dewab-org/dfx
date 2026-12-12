@@ -28,8 +28,13 @@ memory. Consequences:
   is what the alias shadows on macOS:
   - `-T type` *filters* by filesystem type, and a `no` prefix excludes
     (`-T noapfs`). Long form `--fstype`.
-  - `-Y` adds the filesystem type *column*. Long form `--type`. GNU `df`
-    spells this `-T`, which is the collision; BSD wins here.
+  - `-Y`, BSD's filesystem-type *column* flag, is **not** accepted. The type
+    column is in dfx's default set, so `-Y` was a no-op in every invocation
+    except against a config `columns` list that omitted it — and `-o +type`
+    already covers that, generally and without a second mechanism. Nobody's
+    muscle memory types `-Y` to ask for something already on screen. Note
+    that GNU `df` spells this flag `-T`, which collides with the filter
+    above; BSD wins there, as everywhere else here.
   - `-P` emits 512-byte blocks, and `-P -k` emits 1024, per POSIX. GNU `df -P`
     uses 1024, which is the other collision; BSD wins again.
   - `-h -H -k -m -g -b -i -I -l -c` behave as BSD `df` does, except that inode
@@ -536,10 +541,18 @@ Mixing a bare name with a modifier is an error. `size,+flags` could reasonably
 mean "exactly these two" or "the defaults plus two", and guessing wrong would
 silently produce the wrong table.
 
-`--no-bar`, `-Y` and `-i` are sugar over the default set and are applied before
-a modifier spec is resolved, so `dfx -i -o -mount` means "the usual columns,
+`--no-bar` and `-i` are sugar over the default set and are applied before a
+modifier spec is resolved, so `dfx -i -o -mount` means "the usual columns,
 plus inodes, without the mount point". An explicit list replaces everything,
 sugar flags included: explicit means explicit.
+
+A configured `columns` list is the base that modifiers resolve against, not a
+default that `--columns` overrides. The two are kept apart internally for
+exactly this reason: folding the config list into the flag's value made a flag
+overwrite it wholesale, so `-o +type` quietly reverted to the shipped defaults
+and brought back columns the user had removed. Config column names are also
+validated at load, so a typo names itself and the file it came from rather than
+surfacing later as a complaint about a flag nobody passed.
 
 Removing a column the set does not contain is not an error, since the name
 itself is still validated. That keeps a config shared between machines from

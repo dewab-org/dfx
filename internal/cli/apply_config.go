@@ -26,8 +26,12 @@ func applyConfig(f *flags, fs *pflag.FlagSet, cfg config.Config) {
 	if d.Color != nil && !set("color") {
 		f.color = *d.Color
 	}
-	if len(d.Columns) > 0 && !set("columns") {
-		f.columns = joinColumns(d.Columns)
+	// Unconditional, unlike every other setting here: the config list is the
+	// base rather than a default to be overridden. --columns then either
+	// replaces it (a bare list) or modifies it (a +/- spec), which is what
+	// columnsFor resolves.
+	if len(d.Columns) > 0 {
+		f.baseColumns = joinColumns(d.Columns)
 	}
 	if d.Inodes != nil && !set("inodes") {
 		f.inodes = *d.Inodes

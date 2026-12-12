@@ -89,7 +89,7 @@ func TestDfFlagsAreAccepted(t *testing.T) {
 	// invocation at a dfx aliased to df does something sensible.
 	for _, args := range [][]string{
 		{"-h"}, {"-H"}, {"-k"}, {"-m"}, {"-g"}, {"-i"}, {"-I"},
-		{"-P"}, {"-Y"}, {"-l"}, {"-c"},
+		{"-P"}, {"-l"}, {"-c"},
 		{"-h", "/"},
 		{"-k", "-P"},
 		{"-T", "noapfs"},
@@ -221,15 +221,6 @@ func TestColumnsForTypeAndInodes(t *testing.T) {
 	}
 	if !found {
 		t.Error("-i did not add inode columns")
-	}
-
-	// -Y puts the type column after the source, as df does.
-	cols, err = columnsFor(&flags{showType: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cols) < 2 || cols[1] != "type" {
-		t.Errorf("-Y columns = %v, want type in position 2", cols)
 	}
 }
 
