@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -347,6 +348,38 @@ func TestBoxStyleIsReachableWithoutColor(t *testing.T) {
 }
 
 // dataRows counts the filesystem rows in -P output, which has one heading line.
+// selected reduces -P output to the filesystem and mount-point columns,
+// sorted, dropping every capacity figure.
+//
+// Comparing the whole table does not work. The two invocations read the
+// live mount table a moment apart, so any write to any filesystem between
+// them changes its used and available blocks, and the comparison then
+// fails for a reason that has nothing to do with filtering. That is not
+// hypothetical: it passed on a quiet laptop and failed on a CI runner
+// where / gained 8 blocks mid-test.
+//
+// What the test actually claims is that a flag and the expression that
+// replaces it select the same filesystems, so compare only the columns
+// that identify one.
+func selected(t *testing.T, out string) []string {
+	t.Helper()
+	var rows []string
+	for _, line := range dataRows(out) {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		// POSIX -P columns: Filesystem, blocks, Used, Available, Capacity,
+		// Mounted on. The mount point is last and may contain spaces.
+		f := strings.Fields(line)
+		if len(f) < 6 {
+			t.Fatalf("unparseable -P row %q", line)
+		}
+		rows = append(rows, f[0]+" "+strings.Join(f[5:], " "))
+	}
+	slices.Sort(rows)
+	return rows
+}
+
 func dataRows(out string) []string {
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	if len(lines) < 2 {
@@ -448,7 +481,7 @@ func TestFlagsAreEquivalentToExpressions(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// -P so the comparison is over a stable, unstyled row set.
+			// -P for an unstyled row set with a fixed column order.
 			viaFlag, _, err := execute(t, append([]string{"-P"}, tc.flag...)...)
 			if err != nil {
 				t.Fatalf("dfx -P %v: %v", tc.flag, err)
@@ -457,9 +490,10 @@ func TestFlagsAreEquivalentToExpressions(t *testing.T) {
 			if err != nil {
 				t.Fatalf("dfx -P %v: %v", tc.expr, err)
 			}
-			if viaFlag != viaExpr {
-				t.Errorf("%v and %v disagree:\n flag:\n%s\n expr:\n%s",
-					tc.flag, tc.expr, viaFlag, viaExpr)
+			gotFlag, gotExpr := selected(t, viaFlag), selected(t, viaExpr)
+			if !slices.Equal(gotFlag, gotExpr) {
+				t.Errorf("%v and %v select different filesystems:\n flag: %v\n expr: %v",
+					tc.flag, tc.expr, gotFlag, gotExpr)
 			}
 		})
 	}
