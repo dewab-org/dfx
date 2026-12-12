@@ -73,6 +73,25 @@ signs:
       - "${artifact}"
       - "--yes"
 
+# A formula, not a cask, which is a deliberate choice against GoReleaser's
+# own advice: `brews` is soft-deprecated since v2.10 in favour of
+# `homebrew_casks`, because Homebrew now treats casks as the vehicle for
+# pre-compiled binaries. Two reasons to stay on a formula anyway:
+#
+#   * Casks are quarantined. GoReleaser's own migration guide says that for
+#     an unsigned binary "you'll need this" and then strips
+#     com.apple.quarantine with `xattr -dr` in a post-install hook. That is
+#     working around Gatekeeper rather than satisfying it, and the same
+#     guide warns Apple may stop honouring it. Formulae are not quarantined,
+#     so the problem does not arise and notarization stays unnecessary.
+#   * `brew list --versions <name>` reports formulae, not casks, and
+#     tools/install.py uses it to decide whether dfx is already installed.
+#     A cask would silently break that check.
+#
+# The cost is that `goreleaser check` exits non-zero on the deprecation
+# warning and has no flag to tolerate it, so `check` cannot be used as a
+# gate here. `goreleaser release` is unaffected. Deprecated options are only
+# removed on major versions, so this holds until GoReleaser v3.
 brews:
   - name: dfx
     ids: [dfx]

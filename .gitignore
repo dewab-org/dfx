@@ -62,3 +62,7 @@ shellcheck-report.*
 
 # built binary
 /dfx
+
+# Build output and the completions generated into it by the release pipeline.
+dist/
+completions/
