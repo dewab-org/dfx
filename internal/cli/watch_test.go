@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dewab-org/dfx/internal/config"
 	"github.com/dewab-org/dfx/internal/render"
 )
 
@@ -51,11 +52,11 @@ func TestWatchIntervalDefaultsToTwoSeconds(t *testing.T) {
 	// The habit comes from watch(1); a default that differed from it would
 	// surprise anyone who already has the muscle memory.
 	f := parsedFlags(t, "", "--watch")
-	if f.interval != DefaultWatchInterval {
-		t.Errorf("interval = %s, want %s", f.interval, DefaultWatchInterval)
+	if f.interval != config.DefaultWatchInterval {
+		t.Errorf("interval = %s, want %s", f.interval, config.DefaultWatchInterval)
 	}
-	if DefaultWatchInterval != 2*time.Second {
-		t.Errorf("DefaultWatchInterval = %s, want 2s to match watch(1)", DefaultWatchInterval)
+	if config.DefaultWatchInterval != 2*time.Second {
+		t.Errorf("config.DefaultWatchInterval = %s, want 2s to match watch(1)", config.DefaultWatchInterval)
 	}
 }
 
@@ -140,5 +141,42 @@ func TestWatchLoopReportsAnErrorInsteadOfSpinning(t *testing.T) {
 	err := watchLoop(ctx, f, []string{"/definitely/not/a/path"}, &buf, 20*time.Millisecond)
 	if err == nil {
 		t.Fatal("watchLoop ignored an unresolvable path")
+	}
+}
+
+func TestIntervalFromConfig(t *testing.T) {
+	f := parsedFlags(t, "[defaults]\ninterval = \"5s\"\n", "--watch")
+	if f.interval != 5*time.Second {
+		t.Errorf("interval = %s, want 5s from the config file", f.interval)
+	}
+}
+
+func TestIntervalFlagBeatsConfig(t *testing.T) {
+	f := parsedFlags(t, "[defaults]\ninterval = \"5s\"\n", "--watch", "--interval", "30s")
+	if f.interval != 30*time.Second {
+		t.Errorf("interval = %s, want the flag's 30s", f.interval)
+	}
+}
+
+func TestBadIntervalInConfigIsRejectedAtLoad(t *testing.T) {
+	// Reported when the file is read, not the first time --watch is used, so
+	// a typo does not lie in wait.
+	for _, tc := range []struct{ value, want string }{
+		{"2 seconds", "not a duration"},
+		{"nope", "not a duration"},
+		{"10ms", "below the"},
+		{"0s", "below the"},
+	} {
+		_, _, err := withConfig(t, "[defaults]\ninterval = \""+tc.value+"\"\n")()
+		if err == nil {
+			t.Errorf("interval = %q was accepted", tc.value)
+			continue
+		}
+		if !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("interval = %q: error %q does not mention %q", tc.value, err, tc.want)
+		}
+		if !strings.Contains(err.Error(), "defaults.interval") {
+			t.Errorf("interval = %q: error %q does not name the config key", tc.value, err)
+		}
 	}
 }

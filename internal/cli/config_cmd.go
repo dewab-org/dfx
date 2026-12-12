@@ -63,6 +63,10 @@ const starterConfig = `# dfx configuration.
 # width", or CJK locales. auto follows the locale; narrow or wide forces it.
 # ambiguous_width = "auto"
 
+# How often --watch re-renders. A Go duration: "2s", "500ms", "1m". The floor
+# is 100ms. Has no effect unless --watch is passed.
+# interval = "2s"
+
 # The shape of human-readable output: airy (no frame, dim uppercase labels),
 # box (the full box-drawing frame), compact (one line per filesystem, no
 # header) or group (rows sectioned by device). compact and group have a fixed

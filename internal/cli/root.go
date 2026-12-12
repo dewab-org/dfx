@@ -133,7 +133,7 @@ rules would hide.`),
 	fs.BoolVar(&f.plain, "plain", false, "no frame and no colour, for plain terminals; the usage bar stays unless --no-bar")
 
 	fs.BoolVarP(&f.watch, "watch", "w", false, "re-render on an interval until interrupted")
-	fs.DurationVar(&f.interval, "interval", DefaultWatchInterval, "how often --watch re-renders")
+	fs.DurationVar(&f.interval, "interval", config.DefaultWatchInterval, "how often --watch re-renders")
 
 	fs.StringSliceVarP(&f.fsTypes, "fstype", "T", nil, `filter by filesystem type; a "no" prefix excludes, as in "noapfs"`)
 	fs.StringVarP(&f.columns, "columns", "o", "", "columns to show ("+render.KnownColumns()+")")

@@ -961,13 +961,23 @@ The guard rails:
   mount can block, so a shorter interval would queue calls faster than they
   return, to produce figures nobody can read at that rate.
 - `--interval` without `--watch` is an error, not a no-op, so nobody is left
-  believing they changed something.
+  believing they changed something. The config file's `interval` is exempt:
+  a default that only applies when a flag is passed is the point of a default,
+  and erroring on every run because the file mentions it would be absurd.
 - An error ends the loop. A path that has stopped resolving is worth being
   told about, and a message that reappears under a redrawn table every two
   seconds is not a way of telling anyone.
 - The alternate screen and the cursor are restored unconditionally on the way
   out, interrupt included. Leaving a terminal with a hidden cursor is the kind
   of mess that outlives the process and needs `reset`.
+
+`interval` is settable under `[defaults]`, as a Go duration string -- `"2s"`,
+`"500ms"` -- because TOML has no duration type. It is validated when the file
+is read, like every other default, so a typo is reported then rather than the
+first time someone reaches for `--watch`. The default and the floor are defined
+in the config package, which is the one that validates them, and the flag reads
+them from there; a bound with a copy of itself in another package is a bound
+that will eventually disagree with itself.
 
 An interrupt exits 0: ending the view is what the user asked for, not a
 failure. Worth revisiting alongside the exit-code work, where a shell may want

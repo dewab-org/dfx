@@ -9,6 +9,8 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/dewab-org/dfx/internal/config"
 )
 
 // Watch mode re-renders on an interval, in place.
@@ -17,15 +19,10 @@ import (
 // well: it renders the whole frame before touching the screen, which keeps a
 // half-drawn table from ever being visible, and it does not reserve two lines
 // for a banner nobody reads.
-const (
-	// DefaultWatchInterval matches watch(1), which is the habit this borrows.
-	DefaultWatchInterval = 2 * time.Second
-	// MinWatchInterval is a floor, not a preference. Each pass stats every
-	// mount, and a network mount can block for a while; a 10ms interval would
-	// queue those calls faster than they return and spend the machine's time
-	// on a figure no one can read at that rate.
-	MinWatchInterval = 100 * time.Millisecond
-)
+//
+// The interval's default and floor are config.DefaultWatchInterval and
+// config.MinWatchInterval, defined where they are validated so that the flag
+// and the config file cannot disagree about them.
 
 // Terminal control. Written out rather than pulled from a terminfo library
 // because these four are universal on anything that supports the alternate
@@ -49,8 +46,10 @@ const (
 // and a message that reappears every two seconds under a redrawn table is not
 // a way of telling anyone.
 func runWatch(f *flags, args []string, stdout io.Writer) error {
-	if f.interval < MinWatchInterval {
-		return fmt.Errorf("--interval %s is below the %s floor", f.interval, MinWatchInterval)
+	// Phrased without naming a source, because the value may equally have
+	// come from the config file's `interval`.
+	if _, err := config.ParseInterval(f.interval.String()); err != nil {
+		return fmt.Errorf("interval: %w", err)
 	}
 	if f.json || f.posix {
 		// Both are formats for programs, and neither gains anything from

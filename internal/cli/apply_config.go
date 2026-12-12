@@ -52,6 +52,14 @@ func applyConfig(f *flags, fs *pflag.FlagSet, cfg config.Config) {
 	if d.AmbiguousWidth != nil && !set("ambiguous-width") {
 		f.ambiguousWidth = *d.AmbiguousWidth
 	}
+	if d.Interval != nil && !set("interval") {
+		// Already validated at load, so a failure here cannot happen; the
+		// value is dropped rather than ignored silently if it ever does,
+		// leaving the flag default in place.
+		if iv, err := config.ParseInterval(*d.Interval); err == nil {
+			f.interval = iv
+		}
+	}
 	if d.Layout != nil && !set("layout") {
 		f.layout = *d.Layout
 	}

@@ -45,6 +45,11 @@ type Defaults struct {
 	Bar      *bool   `toml:"bar"`
 	BarStyle *string `toml:"bar_style"`
 	BarWidth *int    `toml:"bar_width"`
+	// Interval is a duration as Go spells it, "2s" or "500ms", because TOML
+	// has no duration type. Validated at load like every other default, so a
+	// typo is reported when the file is read rather than the first time
+	// --watch is used.
+	Interval *string `toml:"interval"`
 
 	AmbiguousWidth *string `toml:"ambiguous_width"`
 	BoxStyle       *string `toml:"box_style"`
@@ -207,6 +212,11 @@ func (c Config) Validate() error {
 	if st := c.Defaults.BarStyle; st != nil {
 		if _, err := render.ParseBarStyle(*st); err != nil {
 			return fmt.Errorf("defaults.bar_style: %w", err)
+		}
+	}
+	if i := c.Defaults.Interval; i != nil {
+		if _, err := ParseInterval(*i); err != nil {
+			return fmt.Errorf("defaults.interval: %w", err)
 		}
 	}
 	if w := c.Defaults.BarWidth; w != nil {
