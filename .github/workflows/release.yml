@@ -78,7 +78,10 @@ jobs:
               || { echo "::error::build failed for $p"; exit 1; }
           done
 
-      - uses: sigstore/cosign-installer@v4
+      # Pinned to an exact release on purpose: cosign-installer publishes
+      # v4.1.x releases but maintains no moving `v4` tag, so `@v4` does not
+      # resolve and fails the run before anything is built.
+      - uses: sigstore/cosign-installer@v4.1.4
 
       - name: Check the release config
         run: goreleaser check
