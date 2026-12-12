@@ -56,6 +56,12 @@ type Options struct {
 	// rules say, because the user asked for it by name.
 	Paths []string
 
+	// Expr is an optional filter predicate, ANDed with everything else. It is
+	// an interface rather than a concrete type because the parser lives in
+	// internal/filterexpr, which imports this package; the reverse would be
+	// circular.
+	Expr Matcher
+
 	// Collapse merges the volumes of one APFS container into a single row.
 	// Nil means the default, which is to collapse unless All is set. A
 	// non-nil value overrides that.
@@ -105,31 +111,36 @@ func shouldCollapse(opts Options) bool {
 }
 
 // visible decides one mount, ignoring explicit path requests.
+// Matcher is a filter predicate over a mount. internal/filterexpr implements
+// it; Fields reports the field names the predicate mentions, which is what
+// drives the suppression-lift rule in visible.
+type Matcher interface {
+	Match(Mount) bool
+	Fields() []string
+}
+
 func visible(m Mount, opts Options, goos string) bool {
-	// Snapshot visibility is independent of All so that --only-snapshots is
-	// meaningful without also unhiding every pseudo filesystem.
-	requested := false
-	switch opts.Snapshots {
-	case SnapshotsOnly:
-		if !m.Snapshot {
-			return false
-		}
-		requested = true
-	case SnapshotsHide:
-		if m.Snapshot && !opts.All {
-			return false
-		}
-	case SnapshotsShow:
-		requested = m.Snapshot
+	lifted := liftedFields(opts)
+
+	// --only-snapshots is a predicate rather than a visibility override, so it
+	// is applied on its own. Its matching suppression lift comes from
+	// liftedFields, which is what makes the request actually produce rows.
+	if opts.Snapshots == SnapshotsOnly && !m.Snapshot {
+		return false
 	}
 
-	// A snapshot the user asked to see must not then be discarded as noise.
-	// On macOS every snapshot mount also carries MNT_DONTBROWSE, so applying
-	// the normality rule to it would make --snapshots and --only-snapshots
-	// silently return nothing — the same class of bug as duf's ignored
-	// -hide-mp.
-	if !opts.All && !requested {
-		if !isReal(m, goos) {
+	// Default visibility. A mount that one or more rules would hide is shown
+	// if the user lifted ANY of them, not all of them.
+	//
+	// Any rather than all, because the rules correlate: on macOS every
+	// snapshot mount also carries MNT_DONTBROWSE, so requiring every
+	// applicable lift would make `--snapshots` and `-f snapshot` return
+	// nothing unless the user also named `hidden`. That is exactly the bug
+	// that makes duf's -hide-mp useless. Naming a property that is itself a
+	// reason the mount is hidden is a request to see it; the other reasons
+	// are incidental correlates of the same mount.
+	if !opts.All {
+		if sups := suppressingFields(m, goos); len(sups) > 0 && !anyLifted(sups, lifted) {
 			return false
 		}
 	}
@@ -143,48 +154,84 @@ func visible(m Mount, opts Options, goos string) bool {
 	if !matchesTypes(m.FSType, opts.Types) {
 		return false
 	}
+	if opts.Expr != nil && !opts.Expr.Match(m) {
+		return false
+	}
 	return true
 }
 
-// isReal reports whether a mount is a filesystem someone would want to see
-// free space for.
+// liftedFields is the set of field names whose default suppression the user
+// has asked to lift, from the filter expression and from the snapshot flags.
 //
-// On darwin the kernel already answers this: MNT_DONTBROWSE marks exactly the
-// mounts that are not for browsing. Measured on a real machine, getfsstat
-// returns 17 mounts and !MNT_DONTBROWSE yields exactly the 7 wanted rows,
-// hiding /dev, all seven /System/Volumes/* APFS volumes, the autofs home map,
-// /Volumes/Recovery and the Time Machine snapshot mount, with no path
-// matching, no /Volumes/Recovery special case and no .timemachine glob. dysk's
-// path-prefix rules reimplement a flag the kernel sets.
+// --snapshots and --only-snapshots are modelled as a lift of the "snapshot"
+// field rather than as a separate mechanism, because that is exactly what they
+// are: neither adds a predicate to the normal rules, they remove one.
+func liftedFields(opts Options) map[string]bool {
+	lifted := make(map[string]bool, 4)
+	if opts.Snapshots == SnapshotsShow || opts.Snapshots == SnapshotsOnly {
+		lifted["snapshot"] = true
+	}
+	if opts.Expr != nil {
+		for _, f := range opts.Expr.Fields() {
+			lifted[f] = true
+		}
+	}
+	return lifted
+}
+
+func anyLifted(fields []string, lifted map[string]bool) bool {
+	for _, f := range fields {
+		if lifted[f] {
+			return true
+		}
+	}
+	return false
+}
+
+// suppressingFields names the default-visibility rules that would hide m, by
+// the filter field that lifts each one. An empty result means m is an ordinary
+// filesystem that is shown by default.
 //
-// Linux has no equivalent, so the rule there is type- and source-based.
-func isReal(m Mount, goos string) bool {
+// The returned names are field names on purpose: the lift rule is "naming a
+// field lifts its suppression", so the two must be spelled the same or they
+// will drift apart.
+func suppressingFields(m Mount, goos string) []string {
+	var sups []string
+
+	if m.Snapshot {
+		sups = append(sups, "snapshot")
+	}
 	if m.Pseudo {
-		return false
+		sups = append(sups, "pseudo")
 	}
 	if m.Bind {
-		return false
+		sups = append(sups, "bind")
 	}
 
 	if goos == "darwin" {
 		// The root filesystem is never hidden even though it is a sealed APFS
 		// snapshot, because it is the filesystem the user is standing on.
 		if m.Root {
-			return true
+			return nil
 		}
-		return !m.Hidden
+		if m.Hidden {
+			sups = append(sups, "hidden")
+		}
+		return sups
 	}
 
 	// Linux: a filesystem with no backing device and no size is noise
 	// regardless of type, which catches overlay and fuse mounts that are not
-	// in the pseudo-type list.
+	// in the pseudo-type list. "size" lifts it, which is harmless for the
+	// usual `size > N` since those mounts report zero and fail the comparison
+	// anyway.
 	if m.Total == 0 {
-		return false
+		sups = append(sups, "size")
 	}
 	if strings.HasPrefix(m.MountPoint, "/snap/") {
-		return false
+		sups = append(sups, "mount")
 	}
-	return true
+	return sups
 }
 
 // matchesTypes applies --type terms. An empty list matches everything.

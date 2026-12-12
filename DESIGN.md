@@ -550,6 +550,133 @@ glyph sets — `█` is two cells while `░` is one — and the effective resol
 would silently halve. Not worth it: under the default policy on a non-CJK
 locale every style is exact, and the five Narrow styles are exact under either.
 
+## The filter expression language
+
+`-f EXPR` / `--filter EXPR` filters rows by a predicate over a mount's fields.
+It exists because the convenience flags do not compose: `-l`, `--remote` and
+`-T` cover the three questions people ask most often, and nothing covers "the
+local disks over a terabyte that are more than 90% full".
+
+### Grammar
+
+```text
+Expr      := Or
+Or        := And ( '|' And )*
+And       := Not ( ( '&' | ',' ) Not )*
+Not       := '!' Not | Primary
+Primary   := '(' Expr ')' | Predicate
+Predicate := Ident | Ident Op Value
+Op        := '=' | '==' | '!=' | '<>' | '<' | '<=' | '>' | '>=' | '~'
+```
+
+Precedence is `!` then `&` then `|`, which is the convention everywhere else
+and so needs no explanation. Parentheses override it.
+
+`,` is a synonym for `&`. Every shell treats `&` and `|` as metacharacters, so
+an expression using them must be quoted; `,` lets the common conjunctive case
+go unquoted, as in `dfx -f local,use>90%`. That is worth one line of grammar.
+
+### Fields
+
+| field | type | from |
+| --- | --- | --- |
+| `size` | bytes | `Total` |
+| `used` | bytes | `Used` |
+| `avail` | bytes | `Free` |
+| `inodes` `iused` `ifree` | count | inode figures |
+| `use` | fraction | `Capacity()` |
+| `iuse` | fraction | `InodeCapacity()` |
+| `source` `type` `mount` `container` | string | the matching field |
+| `local` `remote` `snapshot` `hidden` `pseudo` `bind` `readonly` `root` | bool | the matching flag |
+
+The names are the column names wherever a column exists, so `-o` and `-f`
+never disagree about what something is called.
+
+### Values
+
+- **Sizes** take a unit suffix: `k M G T P` are powers of 1000 and `Ki Mi Gi
+  Ti Pi` powers of 1024, matching `--si` and the default respectively. A bare
+  number is bytes. `1.5T` is accepted.
+- **Fractions** are written `90%` or `0.9`. A bare number above 1 with no `%`
+  is an **error**, not a silent 9000%: `use > 90` is the most natural thing to
+  type and the most dangerous thing to guess at, so it is rejected with a
+  message naming both accepted forms.
+- **Strings** are a bare word (letters, digits and `_-./@:`) or a quoted
+  string. `=` is exact and `~` is a case-insensitive substring match, which is
+  what mount paths actually need. Globs and regexes are deliberately absent;
+  if `~` proves insufficient, a regex operator can be added without
+  disturbing anything.
+- **Booleans** take no operator. `local` is the predicate; negate it with
+  `!local`.
+
+Comparison operators are rejected where they make no sense — `type > apfs` is
+an error, not false — and the message names the field, its type and the
+operators it accepts.
+
+### How an expression meets the default visibility rules
+
+This is the only genuinely hard decision here. dfx hides pseudo filesystems,
+kernel-hidden mounts, bind duplicates and snapshots by default, and a filter
+has to compose with that without either ignoring it or defeating it.
+
+**Naming a field lifts that field's suppression.** An expression is otherwise
+ANDed with the default rules.
+
+So `-f 'size > 1G'` lists real filesystems over a gigabyte — it does not
+suddenly surface every pseudo mount that happens to be large. But `-f
+snapshot` lists snapshots, and `-f pseudo` lists pseudo filesystems, because
+asking about a thing that is hidden by default is a request to see it.
+
+The alternative readings are both worse. ANDing unconditionally would make
+`-f snapshot` return nothing on macOS, where every snapshot mount also carries
+`MNT_DONTBROWSE` — precisely the bug that makes duf's `-hide-mp` useless, and
+the one dfx already fixed once for `--snapshots`. Lifting everything on any
+expression would mean `-f 'use > 90%'` quietly changed which filesystems
+exist.
+
+`--all` still lifts every suppression, and an explicit path argument still
+wins outright: `dfx -f 'size > 1T' /` reports `/` whatever its size, because
+naming a filesystem is a stronger request than describing one.
+
+### The convenience flags desugar into this
+
+Every existing filter flag becomes a conjunct of the same predicate, which is
+the point of building this rather than bolting on another flag:
+
+| flag | desugars to |
+| --- | --- |
+| `-l` | `local` |
+| `--remote` | `remote` |
+| `-T apfs` | `type = apfs` |
+| `-T noapfs` | `!(type = apfs)` |
+| `--only-snapshots` | `snapshot` |
+| `--snapshots` | no predicate; lifts the snapshot suppression |
+
+`--snapshots` is the case that proves the model: it was never a predicate but
+a suppression override, and "lifts a suppression without adding a conjunct" is
+already a thing the rule above can express. The three `SnapshotMode` values
+map onto it exactly — hide is suppression on, show is suppression lifted, only
+is suppression lifted plus the `snapshot` conjunct.
+
+Flags and `-f` compose with AND, consistent with `--all --type apfs` already
+filtering.
+
+### Package boundary
+
+The parser lives in `internal/filterexpr` and the evaluator is a method on
+its AST. `internal/mountinfo` must not import it, or the dependency is
+circular, so `mountinfo` declares the interface it needs:
+
+```go
+type Matcher interface {
+    Match(Mount) bool
+    Fields() []string
+}
+```
+
+`Fields` is what the suppression-lift rule consults, which is why it is part
+of the interface rather than an implementation detail.
+
 ## Column selection
 
 `--columns` takes three forms:
