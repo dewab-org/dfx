@@ -257,3 +257,26 @@ func mustLines(t *testing.T, out string) []string {
 	}
 	return lines
 }
+
+func TestColorModesAreOneList(t *testing.T) {
+	// resolveColor's error and the --color completion are the same list, so
+	// a new mode cannot appear in one and be missing from the other.
+	_, err := resolveColor("definitely-not-a-mode", io.Discard)
+	if err == nil {
+		t.Fatal("a bogus --color value was accepted")
+	}
+	for _, mode := range colorModes {
+		if !strings.Contains(err.Error(), mode) {
+			t.Errorf("error does not name %q: %v", mode, err)
+		}
+	}
+
+	out, _, cerr := execute(t, "__complete", "--color", "")
+	if cerr != nil {
+		t.Fatal(cerr)
+	}
+	lines, _ := completionLines(out)
+	if !slices.Equal(lines, colorModes) {
+		t.Errorf("completion offers %v, the list says %v", lines, colorModes)
+	}
+}

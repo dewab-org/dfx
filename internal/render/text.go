@@ -109,7 +109,7 @@ func ParseBoxStyle(name string) (BoxStyle, error) {
 	}
 	b := BoxStyle(n)
 	if _, ok := boxStyles[b]; !ok {
-		return "", fmt.Errorf("unknown box style %q (known: ascii, unicode)", name)
+		return "", fmt.Errorf("unknown box style %q (known: %s)", name, KnownBoxStyles())
 	}
 	return b, nil
 }

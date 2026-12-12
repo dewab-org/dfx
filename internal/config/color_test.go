@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestColorSpecParse(t *testing.T) {
 	tests := []struct {
@@ -99,5 +102,32 @@ func TestParseHexShorthandMatchesLongForm(t *testing.T) {
 	}
 	if short != long {
 		t.Errorf("#abc = %q but #aabbcc = %q", short, long)
+	}
+}
+
+func TestUnrecognisedTokenErrorNamesColoursAndAttributes(t *testing.T) {
+	// A typo'd attribute reaches the same error as a typo'd colour, so the
+	// message has to name both. It used to say "a colour name" without
+	// listing any, and never mentioned attributes at all -- which sent
+	// anyone who had mistyped "bold" looking in the wrong place.
+	_, err := ColorSpec("bolld").Parse()
+	if err == nil {
+		t.Fatal("a bogus token was accepted")
+	}
+	for _, name := range append(ColorNames(), AttributeNames()...) {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error does not name %q: %v", name, err)
+		}
+	}
+
+	// The bright- path has its own error, which must still name the colours.
+	_, err = ColorSpec("bright-purple").Parse()
+	if err == nil {
+		t.Fatal("bright-purple was accepted")
+	}
+	for _, name := range ColorNames() {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("bright- error does not name %q: %v", name, err)
+		}
 	}
 }

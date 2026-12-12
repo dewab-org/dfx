@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -26,6 +27,27 @@ type ColorSpec string
 var ansiNames = map[string]int{
 	"black": 30, "red": 31, "green": 32, "yellow": 33,
 	"blue": 34, "magenta": 35, "cyan": 36, "white": 37,
+}
+
+// ColorNames lists the base colour names, sorted. Each also takes a
+// "bright-" prefix, which is the sixteen the table's comment refers to.
+func ColorNames() []string {
+	names := make([]string, 0, len(ansiNames))
+	for n := range ansiNames {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// AttributeNames lists the non-colour SGR names, sorted.
+func AttributeNames() []string {
+	names := make([]string, 0, len(attributes))
+	for n := range attributes {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // attributes are the non-colour SGR codes a spec may carry.
@@ -110,7 +132,8 @@ func parseColorToken(tok string) (string, error) {
 		return strconv.Itoa(base), nil
 	}
 	if bright {
-		return "", fmt.Errorf("unknown colour name %q", tok)
+		return "", fmt.Errorf("unknown colour name %q (known: %s, each also with a bright- prefix)",
+			tok, strings.Join(ColorNames(), ", "))
 	}
 
 	// 256-colour index.
@@ -121,7 +144,14 @@ func parseColorToken(tok string) (string, error) {
 		return fmt.Sprintf("38;5;%d", n), nil
 	}
 
-	return "", fmt.Errorf("unrecognised colour %q: want #rrggbb, a colour name, 0-255, or \"default\"", tok)
+	// Attributes are named here too: they are valid tokens in the same spec,
+	// so a typo'd "bolld" that reaches this point was never a colour at all,
+	// and an error that lists only colours sends the reader the wrong way.
+	return "", fmt.Errorf(
+		"unrecognised colour %q: want #rrggbb, 0-255, \"default\", "+
+			"a colour name (%s, each also with a bright- prefix), "+
+			"or an attribute (%s)",
+		tok, strings.Join(ColorNames(), ", "), strings.Join(AttributeNames(), ", "))
 }
 
 func parseHex(s string) (r, g, b int, err error) {

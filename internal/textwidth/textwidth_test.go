@@ -1,6 +1,9 @@
 package textwidth
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParsePolicy(t *testing.T) {
 	for in, want := range map[string]Policy{
@@ -65,5 +68,19 @@ func TestZeroMeasurerWorks(t *testing.T) {
 	var m Measurer
 	if got := m.StringWidth("abc"); got != 3 {
 		t.Errorf("zero Measurer width = %d, want 3", got)
+	}
+}
+
+func TestUnknownPolicyErrorNamesEveryPolicy(t *testing.T) {
+	// The message used to carry a hardcoded "auto, narrow, wide" while the
+	// names lived in PolicyNames. Both now come from the one list.
+	_, err := ParsePolicy("definitely-not-a-policy")
+	if err == nil {
+		t.Fatal("a bogus policy was accepted")
+	}
+	for _, name := range PolicyNames() {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error does not name %q: %v", name, err)
+		}
 	}
 }

@@ -34,9 +34,9 @@ func registerCompletions(cmd *cobra.Command) error {
 		"box-style":       render.BoxStyleNames(),
 		"bar-style":       render.BarStyleNames(),
 		"ambiguous-width": textwidth.PolicyNames(),
-		// Not from a Names() helper because these three are the flag's own
-		// vocabulary, parsed inline in useColor rather than by a package.
-		"color": {"auto", "always", "never"},
+		// Not from a render Names() helper because these are the flag's own
+		// vocabulary, parsed by resolveColor rather than by a package.
+		"color": colorModes,
 	}
 	for name, values := range fixed {
 		vals := values

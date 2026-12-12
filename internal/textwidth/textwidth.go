@@ -45,7 +45,8 @@ func ParsePolicy(s string) (Policy, error) {
 	case "wide":
 		return Wide, nil
 	}
-	return Auto, fmt.Errorf("unknown ambiguous-width policy %q (known: auto, narrow, wide)", s)
+	return Auto, fmt.Errorf("unknown ambiguous-width policy %q (known: %s)",
+		s, strings.Join(PolicyNames(), ", "))
 }
 
 // String returns the policy's name.

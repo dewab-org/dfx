@@ -460,6 +460,14 @@ func containsColumn(cols []render.Column, want render.Column) bool {
 	return false
 }
 
+// colorModes are the --color values dfx advertises, and the single source for
+// both the error message and shell completion.
+//
+// resolveColor also accepts no/false and yes/true, which are deliberately not
+// advertised: three names are easier to hold than nine, and the synonyms exist
+// only so that a value carried over from another tool keeps working.
+var colorModes = []string{"auto", "always", "never"}
+
 // resolveColor decides whether to emit ANSI escapes.
 //
 // NO_COLOR is honoured because it costs nothing and every tool should.
@@ -475,7 +483,7 @@ func resolveColor(when string, out io.Writer) (bool, error) {
 		}
 		return isTerminal(out), nil
 	default:
-		return false, fmt.Errorf("invalid --color %q: want auto, always or never", when)
+		return false, fmt.Errorf("invalid --color %q: want %s", when, strings.Join(colorModes, ", "))
 	}
 }
 
