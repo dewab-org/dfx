@@ -26,7 +26,15 @@ func main() {
 		if errors.Is(err, os.ErrClosed) {
 			return
 		}
-		fmt.Fprintf(os.Stderr, "dfx: %v\n", err)
+		// errors.Join collects one error per bad path operand; give each its
+		// own "dfx:" line, as df does, rather than one prefixed block.
+		if joined, ok := err.(interface{ Unwrap() []error }); ok {
+			for _, e := range joined.Unwrap() {
+				fmt.Fprintf(os.Stderr, "dfx: %v\n", e)
+			}
+		} else {
+			fmt.Fprintf(os.Stderr, "dfx: %v\n", err)
+		}
 		os.Exit(1)
 	}
 }

@@ -2,6 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -340,5 +343,79 @@ func TestBoxStyleIsReachableWithoutColor(t *testing.T) {
 		if r > 127 {
 			t.Fatalf("ascii frame with ascii bar emitted %q (U+%04X):\n%s", r, r, out)
 		}
+	}
+}
+
+// dataRows counts the filesystem rows in -P output, which has one heading line.
+func dataRows(out string) []string {
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(lines) < 2 {
+		return nil
+	}
+	return lines[1:]
+}
+
+// TestPathOperandLimitsOutput is the regression test for `dfx .` printing
+// every filesystem instead of the one holding the current directory.
+func TestPathOperandLimitsOutput(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "a", "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := execute(t, "-P", dir)
+	if err != nil {
+		t.Fatalf("dfx -P %s: %v", dir, err)
+	}
+	if rows := dataRows(out); len(rows) != 1 {
+		t.Fatalf("dfx -P <dir>: want 1 row, got %d:\n%s", len(rows), out)
+	}
+
+	// Several paths on one filesystem name it once.
+	out, _, err = execute(t, "-P", dir, filepath.Join(dir, "a"), filepath.Join(dir, "a", "b"))
+	if err != nil {
+		t.Fatalf("dfx -P with three paths: %v", err)
+	}
+	if rows := dataRows(out); len(rows) != 1 {
+		t.Errorf("three paths on one filesystem: want 1 row, got %d:\n%s", len(rows), out)
+	}
+}
+
+func TestNoOperandListsMoreThanOneOperand(t *testing.T) {
+	all, _, err := execute(t, "-P")
+	if err != nil {
+		t.Fatalf("dfx -P: %v", err)
+	}
+	one, _, err := execute(t, "-P", t.TempDir())
+	if err != nil {
+		t.Fatalf("dfx -P <dir>: %v", err)
+	}
+	if len(dataRows(all)) < len(dataRows(one)) {
+		t.Errorf("no operand listed fewer rows (%d) than one operand (%d)", len(dataRows(all)), len(dataRows(one)))
+	}
+}
+
+func TestMissingPathOperandFails(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "nope")
+
+	out, _, err := execute(t, missing)
+	if err == nil {
+		t.Fatal("dfx <missing>: want an error")
+	}
+	if !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), missing) {
+		t.Errorf("error %q does not name the missing path", err)
+	}
+	if out != "" {
+		t.Errorf("dfx <missing> printed a table:\n%s", out)
+	}
+
+	// A good operand alongside a bad one is still reported, and the exit is
+	// still a failure, as with df.
+	out, _, err = execute(t, "-P", missing, t.TempDir())
+	if err == nil {
+		t.Fatal("dfx <missing> <dir>: want an error")
+	}
+	if rows := dataRows(out); len(rows) != 1 {
+		t.Errorf("dfx <missing> <dir>: want 1 row, got %d:\n%s", len(rows), out)
 	}
 }

@@ -51,9 +51,11 @@ type Options struct {
 	// include and exclude terms applies the excludes to the included set.
 	Types []string
 
-	// Paths names filesystems requested explicitly on the command line. A
-	// mount containing one of these paths is always shown, whatever the other
-	// rules say, because the user asked for it by name.
+	// Paths names filesystems requested explicitly on the command line, as
+	// df(1) operands. When set, ONLY the mounts containing these paths are
+	// listed, one row per filesystem however many paths share it, and each is
+	// shown whatever the visibility rules say, because the user asked for it
+	// by name. Resolve command-line arguments with ResolvePath first.
 	Paths []string
 
 	// Collapse merges the volumes of one APFS container into a single row.
@@ -73,27 +75,72 @@ func Filter(mounts []Mount, opts Options) []Mount {
 		goos = runtimeGOOS
 	}
 
-	explicit := explicitTargets(mounts, opts.Paths)
+	collapse := shouldCollapse(opts) && goos == "darwin"
 
-	kept := make([]Mount, 0, len(mounts))
-	for _, m := range mounts {
-		if explicit[m.MountPoint] {
-			kept = append(kept, m)
-			continue
+	var kept []Mount
+	if len(opts.Paths) > 0 {
+		kept = selectExplicit(mounts, opts, goos, collapse)
+	} else {
+		kept = make([]Mount, 0, len(mounts))
+		for _, m := range mounts {
+			if visible(m, opts, goos) {
+				kept = append(kept, m)
+			}
 		}
-		if !visible(m, opts, goos) {
-			continue
-		}
-		kept = append(kept, m)
 	}
 
-	if shouldCollapse(opts) && goos == "darwin" {
+	if collapse {
 		kept = collapseContainers(kept)
 	}
 
 	sort.SliceStable(kept, func(i, j int) bool {
 		return kept[i].MountPoint < kept[j].MountPoint
 	})
+	return kept
+}
+
+// selectExplicit keeps only the mounts named by opts.Paths.
+//
+// This used to add the named mounts to the default listing instead of
+// replacing it, so `dfx .` printed every filesystem: path operands were
+// accepted and then had no visible effect.
+//
+// When containers are collapsed, naming an APFS volume selects its container,
+// and the container is drawn from the same volumes the default listing uses,
+// so `dfx ~` prints exactly the / row that `dfx` does. Otherwise the hidden
+// Data volume the path actually lives on would be folded in and the row would
+// differ (or, on its own, be labelled /System/Volumes/Data). Only a container
+// with no visible volume at all falls back to the volumes named. --no-collapse
+// shows the volume itself, as df does.
+func selectExplicit(mounts []Mount, opts Options, goos string, collapse bool) []Mount {
+	explicit := explicitTargets(mounts, opts.Paths)
+
+	containers := map[string]bool{}
+	hasVisible := map[string]bool{}
+	if collapse {
+		for _, m := range mounts {
+			if explicit[m.MountPoint] && m.Container != "" {
+				containers[m.Container] = true
+			}
+		}
+		for _, m := range mounts {
+			if containers[m.Container] && visible(m, opts, goos) {
+				hasVisible[m.Container] = true
+			}
+		}
+	}
+
+	kept := make([]Mount, 0, len(explicit))
+	for _, m := range mounts {
+		switch {
+		case containers[m.Container] && hasVisible[m.Container]:
+			if visible(m, opts, goos) {
+				kept = append(kept, m)
+			}
+		case explicit[m.MountPoint]:
+			kept = append(kept, m)
+		}
+	}
 	return kept
 }
 
@@ -235,7 +282,7 @@ func matchesTypes(fsType string, types []string) bool {
 }
 
 // explicitTargets resolves command-line paths to the mount points that serve
-// them, by longest-prefix match. A mount named this way is shown even when the
+// them, by longest-prefix match. Several paths on one filesystem name it once. A mount named this way is shown even when the
 // visibility rules would hide it, which is how `dfx /System/Volumes/Data`
 // works.
 func explicitTargets(mounts []Mount, paths []string) map[string]bool {

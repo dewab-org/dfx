@@ -334,14 +334,89 @@ func TestFilterExplicitPathOverridesHiding(t *testing.T) {
 		Paths:    []string{"/System/Volumes/Data"},
 		Collapse: noCollapse(),
 	})
-	found := false
-	for _, m := range got {
-		if m.MountPoint == "/System/Volumes/Data" {
-			found = true
+	if want := []string{"/System/Volumes/Data"}; !reflect.DeepEqual(mountPoints(got), want) {
+		t.Errorf("explicit path: got %q, want %q", mountPoints(got), want)
+	}
+}
+
+// TestFilterPathsRestrictOutput is the regression test for `dfx .` listing
+// every filesystem: a path operand used to add its mount to the default
+// listing rather than replace it.
+func TestFilterPathsRestrictOutput(t *testing.T) {
+	tests := []struct {
+		name  string
+		paths []string
+		want  []string
+	}{
+		{"smb share", []string{"/Volumes/cdimages"}, []string{"/Volumes/cdimages"}},
+		{"file inside a volume", []string{"/Volumes/4tb_blue/media/film.mkv"}, []string{"/Volumes/4tb_blue"}},
+		{"mount point with a space", []string{"/Volumes/Time Machine"}, []string{"/Volumes/Time Machine"}},
+		{
+			"several filesystems, one row each",
+			[]string{"/Volumes/cdimages", "/Volumes/2tb_T5/x"},
+			[]string{"/Volumes/2tb_T5", "/Volumes/cdimages"},
+		},
+		{
+			"several paths on one filesystem, no duplicate rows",
+			[]string{"/Volumes/2tb_T5", "/Volumes/2tb_T5/a", "/Volumes/2tb_T5/b/c"},
+			[]string{"/Volumes/2tb_T5"},
+		},
+		// Recovery is a hidden volume of the boot container; collapsed, it
+		// selects the container row like any other volume of disk3.
+		{"hidden volume of a collapsed container", []string{"/Volumes/Recovery"}, []string{"/"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Filter(darwinFixture(), Options{GOOS: "darwin", Paths: tt.paths})
+			if !reflect.DeepEqual(mountPoints(got), tt.want) {
+				t.Errorf("Paths %q: got %q, want %q", tt.paths, mountPoints(got), tt.want)
+			}
+		})
+	}
+}
+
+// TestFilterPathOnDataVolumeCollapsesToRootRow covers `dfx .` from a home
+// directory. ResolvePath names the Data volume, which the kernel reports for
+// anything under /Users; with collapsing on, the row must be the same
+// container row the default listing shows, labelled / and /dev/disk3, not a
+// container row named after the hidden Data volume.
+func TestFilterPathOnDataVolumeCollapsesToRootRow(t *testing.T) {
+	for _, paths := range [][]string{
+		{"/System/Volumes/Data"},
+		{"/", "/System/Volumes/Data"},
+	} {
+		got := Filter(darwinFixture(), Options{GOOS: "darwin", Paths: paths})
+		if len(got) != 1 {
+			t.Fatalf("Paths %q: want one row, got %q", paths, mountPoints(got))
+		}
+		if got[0].MountPoint != "/" || got[0].Source != "/dev/disk3" {
+			t.Errorf("Paths %q: got %s on %s, want /dev/disk3 on /", paths, got[0].Source, got[0].MountPoint)
+		}
+
+		def := Filter(darwinFixture(), Options{GOOS: "darwin"})
+		if def[0].MountPoint != "/" || !reflect.DeepEqual(def[0], got[0]) {
+			t.Errorf("Paths %q: row differs from the default listing's / row:\n got %+v\nwant %+v", paths, got[0], def[0])
 		}
 	}
-	if !found {
-		t.Errorf("explicit path not shown: %q", mountPoints(got))
+}
+
+func TestFilterPathsDoNotLeakOtherContainers(t *testing.T) {
+	// Collapsing pulls in the named volume's container siblings, and only
+	// those: naming the T5 must not bring disk3 along.
+	got := Filter(darwinFixture(), Options{GOOS: "darwin", Paths: []string{"/Volumes/2tb_T5"}})
+	if want := []string{"/Volumes/2tb_T5"}; !reflect.DeepEqual(mountPoints(got), want) {
+		t.Errorf("got %q, want %q", mountPoints(got), want)
+	}
+}
+
+func TestFilterNoPathsListsEverythingVisible(t *testing.T) {
+	got := Filter(darwinFixture(), Options{GOOS: "darwin"})
+	want := []string{
+		"/", "/Users/daniel/.mnt/backups", "/Volumes/2tb_T5", "/Volumes/4tb_blue",
+		"/Volumes/Time Machine", "/Volumes/cdimages",
+	}
+	if !reflect.DeepEqual(mountPoints(got), want) {
+		t.Errorf("got %q, want %q", mountPoints(got), want)
 	}
 }
 
