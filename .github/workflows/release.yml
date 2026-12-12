@@ -55,6 +55,9 @@ jobs:
 
       - uses: sigstore/cosign-installer@v4
 
+      - name: Check the release config
+        run: goreleaser check
+
       - uses: goreleaser/goreleaser-action@v6
         with:
           distribution: goreleaser
@@ -62,4 +65,32 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # The formula is rendered here rather than by GoReleaser's `brews`
+      # section; see the comment in .goreleaser.yaml for why. It runs after
+      # the release so the URLs it writes point at assets that already exist.
+      - name: Publish the Homebrew formula
+        env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP: dewab-org/homebrew-custom
+        run: |
+          set -euo pipefail
+          python3 tools/formula.py --dist dist --out "${RUNNER_TEMP}/dfx.rb"
+          # The tap is public, so cloning needs no credential; only the push
+          # does, which keeps the token out of the clone's stored remote.
+          git clone --depth 1 "https://github.com/${TAP}.git" "${RUNNER_TEMP}/tap"
+          cd "${RUNNER_TEMP}/tap"
+          mkdir -p Formula
+          cp "${RUNNER_TEMP}/dfx.rb" Formula/dfx.rb
+          git add Formula/dfx.rb
+          if git diff --quiet --cached; then
+            echo "formula unchanged, nothing to push"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "dfx ${GITHUB_REF_NAME}"
+          git remote set-url origin \
+            "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${TAP}.git"
+          git push origin HEAD:main
