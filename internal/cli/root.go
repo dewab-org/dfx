@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -197,11 +198,31 @@ func runWithConfig(f *flags, fs *pflag.FlagSet, args []string, stdout, stderr io
 }
 
 func run(f *flags, args []string, stdout io.Writer) error {
-	formatter := formatterFor(f)
 
 	opts, err := filterOptions(f, args)
 	if err != nil {
 		return err
+	}
+
+	// A path that cannot be resolved is reported and the rest are still
+	// shown, as df does; the error is returned at the end so the exit status
+	// is non-zero. If no path resolves, nothing is rendered: an empty table,
+	// or worse the full listing, would read as an answer.
+	var pathErrs []error
+	if len(args) > 0 {
+		resolved := make([]string, 0, len(args))
+		for _, a := range args {
+			p, err := mountinfo.ResolvePath(a)
+			if err != nil {
+				pathErrs = append(pathErrs, err)
+				continue
+			}
+			resolved = append(resolved, p)
+		}
+		if len(resolved) == 0 {
+			return errors.Join(pathErrs...)
+		}
+		opts.Paths = resolved
 	}
 
 	all, err := mountinfo.List()
@@ -209,6 +230,16 @@ func run(f *flags, args []string, stdout io.Writer) error {
 		return err
 	}
 	mounts := mountinfo.Filter(all, opts)
+
+	if err := output(f, mounts, stdout); err != nil {
+		return err
+	}
+	return errors.Join(pathErrs...)
+}
+
+// output draws the selected mounts in the requested output format.
+func output(f *flags, mounts []mountinfo.Mount, stdout io.Writer) error {
+	formatter := formatterFor(f)
 
 	cols, err := columnsFor(f)
 	if err != nil {
