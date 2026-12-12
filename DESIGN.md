@@ -704,6 +704,27 @@ type Matcher interface {
 `Fields` is what the suppression-lift rule consults, which is why it is part
 of the interface rather than an implementation detail.
 
+### Unknown data makes a predicate false, and its negation true
+
+A filesystem with no inode figures fails every inode predicate, whatever the
+operator. `iused < 10` on such a mount is false rather than true, because
+`InodesTotal == 0` is "we do not know" and not "zero inodes used" — APFS and
+several network filesystems report nothing here. The same holds for `use`
+where `Used+Free == 0`.
+
+The consequence is that **negating an unknown is true**: `!(iuse > 90%)`
+matches a filesystem with no inode data, because the inner predicate is false.
+So a negated inode filter quietly includes filesystems that have no inodes at
+all.
+
+This is deliberate, and left as plain boolean logic rather than given
+three-valued semantics. Making an unknown propagate through `!` would mean
+every operator needed an unknown case, `&` and `|` needed truth tables, and
+the language would acquire SQL's `NULL` problem — a large amount of machinery
+and a new concept for users to learn, to improve one expression that is
+already better written as `iuse <= 90%`. There is a test asserting the current
+behaviour so it does not get "fixed" by accident.
+
 ### Numeric suffixes are the same everywhere
 
 Inode counts take the same unit suffixes sizes do, so `inodes > 1M` works.
