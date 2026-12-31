@@ -53,6 +53,7 @@ func registerCompletions(cmd *cobra.Command) error {
 		"columns": completeColumns,
 		"fstype":  completeFSType,
 		"filter":  completeFilter,
+		"sort":    completeSort,
 	} {
 		f := fn
 		if err := cmd.RegisterFlagCompletionFunc(name,
@@ -63,6 +64,20 @@ func registerCompletions(cmd *cobra.Command) error {
 		}
 	}
 	return nil
+}
+
+func completeSort(toComplete string) ([]string, cobra.ShellCompDirective) {
+	var names []string
+	sign := ""
+	if strings.HasPrefix(toComplete, "-") {
+		sign = "-"
+	}
+	for _, name := range filterexpr.FieldNames() {
+		if strings.HasPrefix(sign+name, toComplete) {
+			names = append(names, sign+name)
+		}
+	}
+	return names, cobra.ShellCompDirectiveNoFileComp
 }
 
 // completeTheme offers the built-in themes plus any the config file defines.

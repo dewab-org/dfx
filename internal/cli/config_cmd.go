@@ -85,6 +85,9 @@ const starterConfig = `# dfx configuration.
 # real usage, rather than one row per volume. Does not apply to -P or --json.
 # collapse = true
 
+# Order by any filter field. Prefix with - for descending, e.g. "-use".
+# sort = "mount"
+
 [filters]
 # These change which rows appear, not how they look, so they are the settings
 # most likely to surprise later. --all overrides them.

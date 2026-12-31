@@ -72,7 +72,7 @@ The default layout changed in v0.4: output is frameless, led by the mount
 point, with the device node and filesystem type available through
 `-o +source,+type`. `--layout box` restores the previous framed table.
 
-Next up are `--sort`, grep-style exit codes and columns that narrow rather
+Next up are grep-style exit codes and columns that narrow rather
 than wrap; see the [open issues](https://github.com/dewab-org/dfx/issues).
 
 ## Usage
@@ -133,6 +133,14 @@ Two rules worth knowing:
 
 Set it permanently with `expr` under `[filters]` in config. An explicitly
 named path wins over a filter: `dfx -f 'size > 1T' /` reports `/` regardless.
+
+### Sorting
+
+`--sort` takes any filter field. Use `dfx --sort -use` for the fullest
+filesystems first or `dfx --sort avail` for the least free space first.
+Sorting uses the figures after container collapsing. Unknown figures come
+last in both directions. Ties use mount point order, the default.
+`-P` ignores sorting options.
 
 ### Columns
 
@@ -200,6 +208,7 @@ Read from `$DFX_CONFIG`, else `$XDG_CONFIG_HOME/dfx/config.toml`, else
 
 ```toml
 [defaults]
+sort      = "-use"
 theme     = "catppuccin-mocha"
 bar_style = "blocks"
 bar_width = 12

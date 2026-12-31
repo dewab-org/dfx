@@ -33,6 +33,9 @@ func applyConfig(f *flags, fs *pflag.FlagSet, cfg config.Config) {
 	if len(d.Columns) > 0 {
 		f.baseColumns = joinColumns(d.Columns)
 	}
+	if d.Sort != nil && !set("sort") {
+		f.sortBy = *d.Sort
+	}
 	if d.Inodes != nil && !set("inodes") {
 		f.inodes = *d.Inodes
 	}

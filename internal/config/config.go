@@ -38,6 +38,7 @@ type Defaults struct {
 	Units    *string  `toml:"units"`
 	Color    *string  `toml:"color"`
 	Columns  []string `toml:"columns"`
+	Sort     *string  `toml:"sort"`
 	Inodes   *bool    `toml:"inodes"`
 	Collapse *bool    `toml:"collapse"`
 	Total    *bool    `toml:"total"`
@@ -200,6 +201,11 @@ func (c Config) Validate() error {
 		// did not pass.
 		if _, err := render.ParseColumns(strings.Join(cols, ","), nil); err != nil {
 			return fmt.Errorf("defaults.columns: %w", err)
+		}
+	}
+	if s := c.Defaults.Sort; s != nil && *s != "" {
+		if _, err := filterexpr.ParseSort(*s); err != nil {
+			return fmt.Errorf("defaults.sort: %w", err)
 		}
 	}
 	if e := c.Filters.Expr; e != nil && *e != "" {

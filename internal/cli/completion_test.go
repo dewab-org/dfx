@@ -19,7 +19,7 @@ import (
 // filenames for something that is never a filename.
 var enumeratedFlags = []string{
 	"layout", "box-style", "bar-style", "ambiguous-width", "color",
-	"theme", "columns", "fstype", "filter",
+	"theme", "columns", "fstype", "filter", "sort",
 }
 
 func TestRegisterCompletionsNamesRealFlags(t *testing.T) {
@@ -278,5 +278,15 @@ func TestColorModesAreOneList(t *testing.T) {
 	lines, _ := completionLines(out)
 	if !slices.Equal(lines, colorModes) {
 		t.Errorf("completion offers %v, the list says %v", lines, colorModes)
+	}
+}
+
+func TestDescendingSortCompletion(t *testing.T) {
+	out, _, err := execute(t, "__complete", "--sort=-av")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := mustLines(t, out); !slices.Equal(got, []string{"-avail"}) {
+		t.Errorf("got %v, want -avail", got)
 	}
 }
