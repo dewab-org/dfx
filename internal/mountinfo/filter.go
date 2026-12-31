@@ -64,6 +64,9 @@ type Options struct {
 	// circular.
 	Expr Matcher
 
+	// Compare orders the displayed rows. Ties (and nil) use mount point.
+	Compare func(a, b Mount) int
+
 	// Collapse merges the volumes of one APFS container into a single row.
 	// Nil means the default, which is to collapse unless All is set. A
 	// non-nil value overrides that.
@@ -71,7 +74,7 @@ type Options struct {
 }
 
 // Filter applies the visibility rules to an enumerated mount list and returns
-// the rows to display, sorted by mount point.
+// the rows to display, sorted by mount point unless Compare is set.
 //
 // It is pure: no syscalls, no reference to the running system. That is what
 // makes the rules testable, and the rules are the reason dfx exists.
@@ -127,6 +130,11 @@ func Filter(mounts []Mount, opts Options) []Mount {
 	}
 
 	sort.SliceStable(kept, func(i, j int) bool {
+		if opts.Compare != nil {
+			if order := opts.Compare(kept[i], kept[j]); order != 0 {
+				return order < 0
+			}
+		}
 		return kept[i].MountPoint < kept[j].MountPoint
 	})
 	return kept

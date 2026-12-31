@@ -48,6 +48,7 @@ type flags struct {
 	remote        bool
 	snapshots     bool
 	filter        string
+	sortBy        string
 	onlySnapshots bool
 	collapse      bool
 	noCollapse    bool
@@ -142,6 +143,7 @@ rules would hide.`),
 	fs.BoolVarP(&f.local, "local", "l", false, "local filesystems only")
 	fs.BoolVar(&f.remote, "remote", false, "network filesystems only")
 	fs.StringVarP(&f.filter, "filter", "f", "", "filter rows by expression, e.g. 'local & use > 90%'")
+	fs.StringVar(&f.sortBy, "sort", "", "sort by a filter field; prefix with - for descending (default mount, ignored by -P)")
 	fs.BoolVar(&f.snapshots, "snapshots", false, "include filesystem snapshots (APFS, ZFS)")
 	fs.BoolVar(&f.onlySnapshots, "only-snapshots", false, "show only filesystem snapshots")
 	fs.BoolVar(&f.collapse, "collapse", false, "merge the volumes of an APFS container into one row (default for human output)")
@@ -387,6 +389,14 @@ func filterOptions(f *flags, args []string) (mountinfo.Options, error) {
 		RemoteOnly: f.remote,
 		Types:      f.fsTypes,
 		Paths:      args,
+	}
+
+	if f.sortBy != "" && !f.posix {
+		compare, err := filterexpr.ParseSort(f.sortBy)
+		if err != nil {
+			return mountinfo.Options{}, fmt.Errorf("--sort: %w", err)
+		}
+		opts.Compare = compare
 	}
 
 	if f.filter != "" {
